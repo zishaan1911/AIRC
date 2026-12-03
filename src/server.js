@@ -8,12 +8,15 @@ import * as antigravity from './adapters/antigravity.js';
 import * as claude from './adapters/claude.js';
 import * as cursor from './adapters/cursor.js';
 import { resolveCursorAgentBin } from './bins.js';
+import { loadConfig } from './config.js';
 import { createApprovalQueue, createEventBus } from './events.js';
+import { verifyGoogleIdToken } from './googleAuth.js';
 import {
+  applyCors,
   checkCsrf,
   createRateLimiter,
   createSessionStore,
-  getAllowedRoots,
+  getBearerToken,
   isAuthenticated,
   loadOrCreateToken,
   parseCookies,
@@ -63,8 +66,12 @@ function readJson(req) {
 }
 
 export function createServer(options = {}) {
+  const cfg = loadConfig(options.configFile);
   const token = options.token || loadOrCreateToken(options.tokenFile);
-  const allowedRoots = options.allowedRoots || getAllowedRoots();
+  const allowedRoots = options.allowedRoots || cfg.allowedRoots;
+  const allowedOrigins = options.allowedOrigins || cfg.allowedOrigins;
+  const googleClientId = options.googleClientId ?? cfg.googleClientId;
+  const allowedEmail = options.allowedEmail ?? cfg.allowedEmail;
   const sessions = createSessionStore();
   const rateLimiter = createRateLimiter();
   const bus = createEventBus();
@@ -73,6 +80,12 @@ export function createServer(options = {}) {
 
   const server = http.createServer(async (req, res) => {
     setSecurityHeaders(res);
+    applyCors(req, res, allowedOrigins);
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
     const url = new URL(req.url || '/', 'http://localhost');
     const pathname = url.pathname;
 
@@ -92,6 +105,13 @@ export function createServer(options = {}) {
       return sendJson(res, 200, { ok: true });
     }
 
+    if (req.method === 'GET' && pathname === '/api/auth-config') {
+      return sendJson(res, 200, {
+        googleClientId,
+        googleEnabled: Boolean(googleClientId && allowedEmail)
+      });
+    }
+
     if (req.method === 'POST' && pathname === '/api/login') {
       const ip = req.socket.remoteAddress || 'unknown';
       if (rateLimiter.isBlocked(ip)) return sendJson(res, 429, { error: 'Too many failed attempts' });
@@ -104,15 +124,36 @@ export function createServer(options = {}) {
         rateLimiter.reset(ip);
         const sid = sessions.create();
         res.setHeader('Set-Cookie', sessions.cookieHeader(req, sid));
-        return sendJson(res, 200, { ok: true });
+        return sendJson(res, 200, { ok: true, sessionToken: sid });
       } catch (err) {
         return sendJson(res, err.status || 400, { error: err.message });
+      }
+    }
+
+    if (req.method === 'POST' && pathname === '/api/login/google') {
+      const ip = req.socket.remoteAddress || 'unknown';
+      if (rateLimiter.isBlocked(ip)) return sendJson(res, 429, { error: 'Too many failed attempts' });
+      try {
+        const body = await readJson(req);
+        const user = await verifyGoogleIdToken(body.credential, {
+          clientId: googleClientId,
+          allowedEmail,
+          getJwks: options.getJwks
+        });
+        rateLimiter.reset(ip);
+        const sid = sessions.create();
+        res.setHeader('Set-Cookie', sessions.cookieHeader(req, sid));
+        return sendJson(res, 200, { ok: true, sessionToken: sid, email: user.email });
+      } catch (err) {
+        rateLimiter.recordFailure(ip);
+        return sendJson(res, err.status || 401, { error: err.message });
       }
     }
 
     if (req.method === 'POST' && pathname === '/api/logout') {
       const cookies = parseCookies(req.headers.cookie);
       sessions.delete(cookies.airc_sid);
+      sessions.delete(getBearerToken(req));
       res.setHeader('Set-Cookie', sessions.cookieHeader(req, '', true));
       return sendJson(res, 200, { ok: true });
     }
@@ -124,7 +165,7 @@ export function createServer(options = {}) {
     if (!isAuthenticated(req, sessions, token)) {
       return sendJson(res, 401, { error: 'Unauthorized' });
     }
-    if (!checkCsrf(req, token)) {
+    if (!checkCsrf(req, token, sessions)) {
       return sendJson(res, 403, { error: 'Missing CSRF header' });
     }
 
@@ -253,13 +294,13 @@ export function createServer(options = {}) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const host = process.env.AIRC_HOST || '127.0.0.1';
-  const port = Number(process.env.AIRC_PORT || 4173);
+  const cfg = loadConfig();
   const { server, token } = createServer();
-  server.listen(port, host, () => {
-    console.log(`AIRC listening on http://${host}:${port}`);
+  server.listen(cfg.port, cfg.host, () => {
+    console.log(`AIRC listening on http://${cfg.host}:${cfg.port}`);
     console.log(`Access token: ${token}`);
-    console.log(`Allowed roots: ${getAllowedRoots().join(', ')}`);
-    console.log('Internet access: tailscale serve 4173  OR  cloudflared tunnel --url http://127.0.0.1:4173');
+    console.log(`Google Sign-In: ${cfg.googleClientId && cfg.allowedEmail ? `enabled for ${cfg.allowedEmail}` : 'token-only'}`);
+    console.log(`Allowed roots: ${cfg.allowedRoots.join(', ')}`);
+    console.log('Web UI: https://zishaan1911.github.io/AIRC/  (Tailscale: tailscale serve --bg 4173)');
   });
 }

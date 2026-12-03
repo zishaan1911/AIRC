@@ -110,16 +110,27 @@ export function getBearerToken(req) {
 
 export function isAuthenticated(req, sessions, expectedToken) {
   const bearer = getBearerToken(req);
-  if (bearer && verifyToken(bearer, expectedToken)) return true;
+  if (bearer && (verifyToken(bearer, expectedToken) || sessions.has(bearer))) return true;
   const cookies = parseCookies(req.headers.cookie);
   return sessions.has(cookies[SESSION_COOKIE]);
 }
 
-export function checkCsrf(req, expectedToken) {
+export function checkCsrf(req, expectedToken, sessions) {
   if (req.method === 'GET' || req.method === 'HEAD') return true;
   if (req.headers['x-requested-with'] === 'airc') return true;
   const bearer = getBearerToken(req);
-  return Boolean(bearer && verifyToken(bearer, expectedToken));
+  return Boolean(bearer && (verifyToken(bearer, expectedToken) || sessions?.has(bearer)));
+}
+
+export function applyCors(req, res, allowedOrigins = []) {
+  const origin = req.headers.origin;
+  if (!origin || !allowedOrigins.includes(origin)) return false;
+  res.setHeader('Access-Control-Allow-Origin', origin);
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
+  res.setHeader('Access-Control-Allow-Credentials', 'true');
+  res.setHeader('Vary', 'Origin');
+  return true;
 }
 
 /** Resolve inputPath and ensure it stays inside one of allowedRoots. */
@@ -150,5 +161,8 @@ export function setSecurityHeaders(res) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'no-referrer');
-  res.setHeader('Content-Security-Policy', "default-src 'self'");
+  res.setHeader(
+    'Content-Security-Policy',
+    "default-src 'self'; script-src 'self' https://accounts.google.com; frame-src https://accounts.google.com; connect-src 'self' https://*.ts.net http://127.0.0.1:* http://localhost:* https://accounts.google.com; style-src 'self' 'unsafe-inline' https://accounts.google.com"
+  );
 }
