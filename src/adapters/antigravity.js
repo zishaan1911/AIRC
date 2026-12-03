@@ -171,23 +171,41 @@ export function parseAgyStreamLine(line) {
   return null;
 }
 
+function isCliConversation(conversationId) {
+  if (!conversationId) return false;
+  return fs.existsSync(path.join(os.homedir(), '.gemini', 'antigravity-cli', 'brain', conversationId));
+}
+
 function runViaAgy({ agyBin, taskId, prompt, cwd, sessionId, model, dangerouslySkip = false, bus, approvals, tasks, retried = false }) {
-  const args = ['-p', prompt, '--output-format', 'stream-json'];
-  if (sessionId) {
-    if (!/^[a-zA-Z0-9_-]+$/.test(sessionId)) throw new Error('Invalid session ID');
-    args.push('--conversation', sessionId);
+  let effectiveSessionId = sessionId;
+  let effectivePrompt = prompt;
+  // shortcut: IDE conversations live in ~/.gemini/antigravity and cannot be resumed directly by agy; seed context into a CLI conversation
+  if (effectiveSessionId && !isCliConversation(effectiveSessionId)) {
+    const history = (readTranscriptMessages(effectiveSessionId) || []).slice(-6);
+    const ctx = history.map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.text}`).join('\n\n');
+    effectivePrompt = ctx
+      ? `[Continuing IDE conversation ${effectiveSessionId}]\n${ctx}\n\n[New message]\n${prompt}`
+      : prompt;
+    effectiveSessionId = '';
+  }
+
+  const args = ['-p', effectivePrompt, '--output-format', 'stream-json'];
+  if (effectiveSessionId) {
+    if (!/^[a-zA-Z0-9_-]+$/.test(effectiveSessionId)) throw new Error('Invalid session ID');
+    args.push('--conversation', effectiveSessionId);
   }
   if (model) args.push('--model', model);
   if (dangerouslySkip) args.push('--dangerously-skip-permissions');
 
   const child = spawn(agyBin, args, { cwd, shell: false, stdio: ['ignore', 'pipe', 'pipe'] });
-  const task = { id: taskId, target: 'antigravity', cwd, sessionId: sessionId || null, stop: () => child.kill() };
+  const task = { id: taskId, target: 'antigravity', cwd, sessionId: effectiveSessionId || null, stop: () => child.kill() };
   tasks.set(taskId, task);
 
   let buf = '';
   let stderr = '';
   let streamedAny = false;
   let fullText = '';
+  let pendingResponse = '';
   let resultError = '';
 
   const handleLine = (line) => {
@@ -200,9 +218,7 @@ function runViaAgy({ agyBin, taskId, prompt, cwd, sessionId, model, dangerouslyS
       bus.emit('chunk', { taskId, target: 'antigravity', sessionId: task.sessionId, text: parsed.text });
     }
     if (parsed.response && !streamedAny) {
-      streamedAny = true;
-      fullText += parsed.response;
-      bus.emit('chunk', { taskId, target: 'antigravity', sessionId: task.sessionId, text: parsed.response });
+      pendingResponse = parsed.response;
     }
     if (parsed.error) resultError = parsed.error;
   };
@@ -217,7 +233,7 @@ function runViaAgy({ agyBin, taskId, prompt, cwd, sessionId, model, dangerouslyS
   child.stderr.on('data', (chunk) => {
     const text = chunk.toString('utf8');
     stderr += text;
-    if (!/conversation\s+"[^"]+"\s+not found/i.test(text)) {
+    if (!/(conversation\s+"[^"]+"\s+not found|trajectory not found)/i.test(text)) {
       bus.emit('chunk', { taskId, target: 'antigravity', sessionId: task.sessionId, text, stream: 'stderr' });
     }
   });
@@ -230,22 +246,22 @@ function runViaAgy({ agyBin, taskId, prompt, cwd, sessionId, model, dangerouslyS
   child.on('close', async (code) => {
     if (buf.trim()) handleLine(buf);
     tasks.delete(taskId);
-    // shortcut: IDE conversations live in ~/.gemini/antigravity and cannot be resumed directly by agy; seed context once into a new CLI conversation
-    if (!retried && sessionId && !streamedAny && /not found/i.test(resultError || stderr)) {
-      const history = (readTranscriptMessages(sessionId) || []).slice(-6);
+    if (!retried && effectiveSessionId && !streamedAny && /not found/i.test(resultError || stderr)) {
+      const history = (readTranscriptMessages(effectiveSessionId) || []).slice(-6);
       const ctx = history.map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.text}`).join('\n\n');
       const seededPrompt = ctx
-        ? `[Continuing IDE conversation ${sessionId}]\n${ctx}\n\n[New message]\n${prompt}`
+        ? `[Continuing IDE conversation ${effectiveSessionId}]\n${ctx}\n\n[New message]\n${prompt}`
         : prompt;
       runViaAgy({ agyBin, taskId, prompt: seededPrompt, cwd, sessionId: '', model, dangerouslySkip, bus, approvals, tasks, retried: true });
       return;
     }
-    if (!dangerouslySkip && approvals && task.sessionId && /permission that headless mode cannot prompt for/i.test(fullText + stderr)) {
+    const permMatch = /permission that headless mode cannot prompt for/i.test(fullText + pendingResponse + stderr);
+    if (!dangerouslySkip && approvals && task.sessionId && permMatch) {
       const { approved } = await approvals.request({
         target: 'antigravity',
         kind: 'tool',
         title: 'Allow Antigravity tool execution',
-        detail: fullText.trim() || stderr.trim()
+        detail: (pendingResponse || stderr).trim()
       });
       if (approved) {
         bus.emit('chunk', { taskId, target: 'antigravity', sessionId: task.sessionId, text: '\n[Approved; resuming...]\n' });
@@ -264,6 +280,9 @@ function runViaAgy({ agyBin, taskId, prompt, cwd, sessionId, model, dangerouslyS
         });
         return;
       }
+    }
+    if (pendingResponse && !streamedAny) {
+      bus.emit('chunk', { taskId, target: 'antigravity', sessionId: task.sessionId, text: pendingResponse });
     }
     bus.emit('task_done', {
       taskId,
