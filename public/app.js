@@ -284,7 +284,7 @@ function handleSseEvent(event, dataStr) {
   if (!dataStr) return;
   const d = JSON.parse(dataStr);
   if (event === 'chunk') {
-    if (d.sessionId && !state.sessionId) state.sessionId = d.sessionId;
+    if (d.sessionId) state.sessionId = d.sessionId;
     if (!state.streamingMsg) {
       state.streamingMsg = appendMessage('assistant', d.text || '', {
         streaming: true,
@@ -296,6 +296,7 @@ function handleSseEvent(event, dataStr) {
       scrollFeed();
     }
   } else if (event === 'task_done') {
+    if (d.sessionId) state.sessionId = d.sessionId;
     if (state.streamingMsg) {
       if (d.error) {
         state.streamingMsg.raw += `\n\n**Error:** ${d.error}`;

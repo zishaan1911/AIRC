@@ -10,8 +10,15 @@ const config = {
   projectId: process.env.ANTIGRAVITY_PROJECT_ID || ''
 };
 
-function getAppDataDir() {
-  return process.env.ANTIGRAVITY_APP_DATA_DIR || path.join(os.homedir(), '.gemini', 'antigravity');
+function getBrainDirs() {
+  if (process.env.ANTIGRAVITY_APP_DATA_DIR) {
+    return [path.join(process.env.ANTIGRAVITY_APP_DATA_DIR, 'brain')];
+  }
+  const home = os.homedir();
+  return [
+    path.join(home, '.gemini', 'antigravity-cli', 'brain'),
+    path.join(home, '.gemini', 'antigravity', 'brain')
+  ];
 }
 
 export function isAntigravityConfigured() {
@@ -50,8 +57,15 @@ function cleanUserText(raw) {
 }
 
 function readTranscriptMessages(conversationId) {
-  const transcriptPath = path.join(getAppDataDir(), 'brain', conversationId, '.system_generated', 'logs', 'transcript.jsonl');
-  if (!fs.existsSync(transcriptPath)) return null;
+  let transcriptPath = '';
+  for (const dir of getBrainDirs()) {
+    const candidate = path.join(dir, conversationId, '.system_generated', 'logs', 'transcript.jsonl');
+    if (fs.existsSync(candidate)) {
+      transcriptPath = candidate;
+      break;
+    }
+  }
+  if (!transcriptPath) return null;
 
   const messages = [];
   for (const line of fs.readFileSync(transcriptPath, 'utf8').split(/\r?\n/)) {
@@ -70,27 +84,30 @@ function readTranscriptMessages(conversationId) {
 }
 
 function listLocalBrainSessions() {
-  const brainDir = path.join(getAppDataDir(), 'brain');
-  if (!fs.existsSync(brainDir)) return [];
-  const items = [];
-  for (const entry of fs.readdirSync(brainDir, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    const tp = path.join(brainDir, entry.name, '.system_generated', 'logs', 'transcript.jsonl');
-    if (!fs.existsSync(tp)) continue;
-    try {
-      const stat = fs.statSync(tp);
-      const msgs = readTranscriptMessages(entry.name) || [];
-      const firstUser = msgs.find((m) => m.role === 'user')?.text;
-      items.push({
-        id: entry.name,
-        title: (firstUser || entry.name).slice(0, 80),
-        runState: 'RUN_STATE_IDLE',
-        updatedAt: stat.mtime.toISOString(),
-        mtimeMs: stat.mtimeMs
-      });
-    } catch {}
+  const byId = new Map();
+  for (const brainDir of getBrainDirs()) {
+    if (!fs.existsSync(brainDir)) continue;
+    for (const entry of fs.readdirSync(brainDir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const tp = path.join(brainDir, entry.name, '.system_generated', 'logs', 'transcript.jsonl');
+      if (!fs.existsSync(tp)) continue;
+      try {
+        const stat = fs.statSync(tp);
+        const prev = byId.get(entry.name);
+        if (prev && prev.mtimeMs >= stat.mtimeMs) continue;
+        const msgs = readTranscriptMessages(entry.name) || [];
+        const firstUser = msgs.find((m) => m.role === 'user')?.text;
+        byId.set(entry.name, {
+          id: entry.name,
+          title: (firstUser || entry.name).slice(0, 80),
+          runState: 'RUN_STATE_IDLE',
+          updatedAt: stat.mtime.toISOString(),
+          mtimeMs: stat.mtimeMs
+        });
+      } catch {}
+    }
   }
-  return items.sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, 20).map(({ mtimeMs, ...rest }) => rest);
+  return Array.from(byId.values()).sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, 20).map(({ mtimeMs, ...rest }) => rest);
 }
 
 export async function listSessions() {
@@ -155,7 +172,7 @@ export function parseAgyStreamLine(line) {
   return null;
 }
 
-function runViaAgy({ agyBin, taskId, prompt, cwd, sessionId, model, bus, tasks }) {
+function runViaAgy({ agyBin, taskId, prompt, cwd, sessionId, model, bus, tasks, retried = false }) {
   const args = ['-p', prompt, '--output-format', 'stream-json'];
   if (sessionId) {
     if (!/^[a-zA-Z0-9_-]+$/.test(sessionId)) throw new Error('Invalid session ID');
@@ -197,7 +214,9 @@ function runViaAgy({ agyBin, taskId, prompt, cwd, sessionId, model, bus, tasks }
   child.stderr.on('data', (chunk) => {
     const text = chunk.toString('utf8');
     stderr += text;
-    bus.emit('chunk', { taskId, target: 'antigravity', sessionId: task.sessionId, text, stream: 'stderr' });
+    if (!/conversation\s+"[^"]+"\s+not found/i.test(text)) {
+      bus.emit('chunk', { taskId, target: 'antigravity', sessionId: task.sessionId, text, stream: 'stderr' });
+    }
   });
 
   child.on('error', (err) => {
@@ -208,6 +227,16 @@ function runViaAgy({ agyBin, taskId, prompt, cwd, sessionId, model, bus, tasks }
   child.on('close', (code) => {
     if (buf.trim()) handleLine(buf);
     tasks.delete(taskId);
+    // shortcut: IDE conversations live in ~/.gemini/antigravity and cannot be resumed directly by agy; seed context once into a new CLI conversation
+    if (!retried && sessionId && !streamedAny && /not found/i.test(resultError || stderr)) {
+      const history = (readTranscriptMessages(sessionId) || []).slice(-6);
+      const ctx = history.map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.text}`).join('\n\n');
+      const seededPrompt = ctx
+        ? `[Continuing IDE conversation ${sessionId}]\n${ctx}\n\n[New message]\n${prompt}`
+        : prompt;
+      runViaAgy({ agyBin, taskId, prompt: seededPrompt, cwd, sessionId: '', model, bus, tasks, retried: true });
+      return;
+    }
     bus.emit('task_done', {
       taskId,
       target: 'antigravity',
