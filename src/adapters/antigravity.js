@@ -11,14 +11,9 @@ const config = {
 };
 
 function getBrainDirs() {
-  if (process.env.ANTIGRAVITY_APP_DATA_DIR) {
-    return [path.join(process.env.ANTIGRAVITY_APP_DATA_DIR, 'brain')];
-  }
   const home = os.homedir();
-  return [
-    path.join(home, '.gemini', 'antigravity-cli', 'brain'),
-    path.join(home, '.gemini', 'antigravity', 'brain')
-  ];
+  const appData = process.env.ANTIGRAVITY_APP_DATA_DIR || path.join(home, '.gemini', 'antigravity');
+  return [...new Set([path.join(home, '.gemini', 'antigravity-cli', 'brain'), path.join(appData, 'brain')])];
 }
 
 export function isAntigravityConfigured() {
@@ -137,9 +132,13 @@ export async function getSessionMessages(conversationId) {
   if (fromFile) return fromFile;
 
   if (!config.address || !config.csrfToken) return [];
-  const got = await callConversationService('GetConversation', { conversationId });
-  const summary = got.state?.summary;
-  return summary ? [{ role: 'assistant', text: summary, timestamp: got.state?.updateTime || '' }] : [];
+  try {
+    const got = await callConversationService('GetConversation', { conversationId });
+    const summary = got.state?.summary;
+    return summary ? [{ role: 'assistant', text: summary, timestamp: got.state?.updateTime || '' }] : [];
+  } catch {
+    return [];
+  }
 }
 
 /** Parse a single NDJSON line emitted by `agy -p ... --output-format stream-json`. */
@@ -172,13 +171,14 @@ export function parseAgyStreamLine(line) {
   return null;
 }
 
-function runViaAgy({ agyBin, taskId, prompt, cwd, sessionId, model, bus, tasks, retried = false }) {
+function runViaAgy({ agyBin, taskId, prompt, cwd, sessionId, model, dangerouslySkip = false, bus, approvals, tasks, retried = false }) {
   const args = ['-p', prompt, '--output-format', 'stream-json'];
   if (sessionId) {
     if (!/^[a-zA-Z0-9_-]+$/.test(sessionId)) throw new Error('Invalid session ID');
     args.push('--conversation', sessionId);
   }
   if (model) args.push('--model', model);
+  if (dangerouslySkip) args.push('--dangerously-skip-permissions');
 
   const child = spawn(agyBin, args, { cwd, shell: false, stdio: ['ignore', 'pipe', 'pipe'] });
   const task = { id: taskId, target: 'antigravity', cwd, sessionId: sessionId || null, stop: () => child.kill() };
@@ -187,6 +187,7 @@ function runViaAgy({ agyBin, taskId, prompt, cwd, sessionId, model, bus, tasks, 
   let buf = '';
   let stderr = '';
   let streamedAny = false;
+  let fullText = '';
   let resultError = '';
 
   const handleLine = (line) => {
@@ -195,10 +196,12 @@ function runViaAgy({ agyBin, taskId, prompt, cwd, sessionId, model, bus, tasks, 
     if (parsed.conversationId) task.sessionId = parsed.conversationId;
     if (parsed.text) {
       streamedAny = true;
+      fullText += parsed.text;
       bus.emit('chunk', { taskId, target: 'antigravity', sessionId: task.sessionId, text: parsed.text });
     }
     if (parsed.response && !streamedAny) {
       streamedAny = true;
+      fullText += parsed.response;
       bus.emit('chunk', { taskId, target: 'antigravity', sessionId: task.sessionId, text: parsed.response });
     }
     if (parsed.error) resultError = parsed.error;
@@ -224,7 +227,7 @@ function runViaAgy({ agyBin, taskId, prompt, cwd, sessionId, model, bus, tasks, 
     bus.emit('task_done', { taskId, target: 'antigravity', sessionId: task.sessionId, code: -1, error: err.message });
   });
 
-  child.on('close', (code) => {
+  child.on('close', async (code) => {
     if (buf.trim()) handleLine(buf);
     tasks.delete(taskId);
     // shortcut: IDE conversations live in ~/.gemini/antigravity and cannot be resumed directly by agy; seed context once into a new CLI conversation
@@ -234,8 +237,33 @@ function runViaAgy({ agyBin, taskId, prompt, cwd, sessionId, model, bus, tasks, 
       const seededPrompt = ctx
         ? `[Continuing IDE conversation ${sessionId}]\n${ctx}\n\n[New message]\n${prompt}`
         : prompt;
-      runViaAgy({ agyBin, taskId, prompt: seededPrompt, cwd, sessionId: '', model, bus, tasks, retried: true });
+      runViaAgy({ agyBin, taskId, prompt: seededPrompt, cwd, sessionId: '', model, dangerouslySkip, bus, approvals, tasks, retried: true });
       return;
+    }
+    if (!dangerouslySkip && approvals && task.sessionId && /permission that headless mode cannot prompt for/i.test(fullText + stderr)) {
+      const { approved } = await approvals.request({
+        target: 'antigravity',
+        kind: 'tool',
+        title: 'Allow Antigravity tool execution',
+        detail: fullText.trim() || stderr.trim()
+      });
+      if (approved) {
+        bus.emit('chunk', { taskId, target: 'antigravity', sessionId: task.sessionId, text: '\n[Approved; resuming...]\n' });
+        runViaAgy({
+          agyBin,
+          taskId,
+          prompt: 'Approved. Proceed with the requested tool call.',
+          cwd,
+          sessionId: task.sessionId,
+          model,
+          dangerouslySkip: true,
+          bus,
+          approvals,
+          tasks,
+          retried: true
+        });
+        return;
+      }
     }
     bus.emit('task_done', {
       taskId,
@@ -268,10 +296,10 @@ async function resolveProjectContext(sessionId) {
 }
 
 /** Run an Antigravity prompt, continuing in-place via `agy --conversation` when available. */
-export async function runPrompt({ taskId, prompt, cwd, sessionId, title, model, bus, tasks }) {
+export async function runPrompt({ taskId, prompt, cwd, sessionId, title, model, bus, approvals, tasks }) {
   const agyBin = resolveAgyBin();
   if (agyBin) {
-    runViaAgy({ agyBin, taskId, prompt, cwd, sessionId, model, bus, tasks });
+    runViaAgy({ agyBin, taskId, prompt, cwd, sessionId, model, bus, approvals, tasks });
     return;
   }
 
