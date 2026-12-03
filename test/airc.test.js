@@ -1,9 +1,18 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import test from 'node:test';
 import { createApprovalQueue, createEventBus } from '../src/events.js';
+import { verifyGoogleIdToken } from '../src/googleAuth.js';
 import { checkCsrf, createRateLimiter, resolveSafePath, verifyToken } from '../src/security.js';
 import { createServer } from '../src/server.js';
+
+function signTestJwt(payload, privateKey, kid = 'test-kid') {
+  const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid })).toString('base64url');
+  const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const sig = crypto.sign('RSA-SHA256', Buffer.from(`${header}.${body}`), privateKey).toString('base64url');
+  return `${header}.${body}.${sig}`;
+}
 
 test('verifyToken handles valid, invalid, and mismatched lengths', () => {
   assert.equal(verifyToken('secret-123', 'secret-123'), true);
@@ -110,4 +119,108 @@ test('HTTP server auth, CSRF, path guard, and approval round-trip', async (t) =>
   });
   assert.equal(approveRes.status, 200);
   assert.equal((await pending).approved, true);
+});
+
+test('verifyGoogleIdToken validates RS256 signature, claims, and allowedEmail', async () => {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'k1' };
+  const getJwks = async () => [jwk];
+  const baseClaims = {
+    iss: 'https://accounts.google.com',
+    aud: 'client-123',
+    exp: Math.floor(Date.now() / 1000) + 300,
+    email: 'User@Example.com',
+    email_verified: true
+  };
+
+  const valid = signTestJwt(baseClaims, privateKey, 'k1');
+  const user = await verifyGoogleIdToken(valid, { clientId: 'client-123', allowedEmail: 'user@example.com', getJwks });
+  assert.equal(user.email, 'User@Example.com');
+
+  await assert.rejects(
+    verifyGoogleIdToken(signTestJwt({ ...baseClaims, email: 'other@example.com' }, privateKey, 'k1'), {
+      clientId: 'client-123',
+      allowedEmail: 'user@example.com',
+      getJwks
+    }),
+    /Unauthorized/
+  );
+  await assert.rejects(
+    verifyGoogleIdToken(signTestJwt({ ...baseClaims, email_verified: false }, privateKey, 'k1'), {
+      clientId: 'client-123',
+      allowedEmail: 'user@example.com',
+      getJwks
+    }),
+    /not verified/
+  );
+  await assert.rejects(
+    verifyGoogleIdToken(signTestJwt({ ...baseClaims, aud: 'wrong-aud' }, privateKey, 'k1'), {
+      clientId: 'client-123',
+      allowedEmail: 'user@example.com',
+      getJwks
+    }),
+    /audience/
+  );
+  await assert.rejects(
+    verifyGoogleIdToken(signTestJwt({ ...baseClaims, exp: Math.floor(Date.now() / 1000) - 10 }, privateKey, 'k1'), {
+      clientId: 'client-123',
+      allowedEmail: 'user@example.com',
+      getJwks
+    }),
+    /expired/
+  );
+});
+
+test('CORS, auth-config, and Google login Bearer session flow', async (t) => {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'k2' };
+  const { server } = createServer({
+    token: 'tok',
+    allowedRoots: [process.cwd()],
+    allowedOrigins: ['https://zishaan1911.github.io'],
+    googleClientId: 'cid-1',
+    allowedEmail: 'me@example.com',
+    getJwks: async () => [jwk]
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}`;
+
+  const preflight = await fetch(`${base}/api/state`, {
+    method: 'OPTIONS',
+    headers: { Origin: 'https://zishaan1911.github.io' }
+  });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get('access-control-allow-origin'), 'https://zishaan1911.github.io');
+
+  const badOrigin = await fetch(`${base}/api/health`, { headers: { Origin: 'https://evil.example' } });
+  assert.equal(badOrigin.headers.get('access-control-allow-origin'), null);
+
+  const authCfg = await (await fetch(`${base}/api/auth-config`)).json();
+  assert.deepEqual(authCfg, { googleClientId: 'cid-1', googleEnabled: true });
+
+  const credential = signTestJwt(
+    {
+      iss: 'https://accounts.google.com',
+      aud: 'cid-1',
+      exp: Math.floor(Date.now() / 1000) + 300,
+      email: 'me@example.com',
+      email_verified: true
+    },
+    privateKey,
+    'k2'
+  );
+  const gLogin = await fetch(`${base}/api/login/google`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'airc' },
+    body: JSON.stringify({ credential })
+  });
+  assert.equal(gLogin.status, 200);
+  const { sessionToken } = await gLogin.json();
+  assert.ok(sessionToken);
+
+  const stateRes = await fetch(`${base}/api/state`, {
+    headers: { Authorization: `Bearer ${sessionToken}` }
+  });
+  assert.equal(stateRes.status, 200);
 });
