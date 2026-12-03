@@ -1,0 +1,4 @@
+.airc-token
+node_modules/
+.env
+*.log

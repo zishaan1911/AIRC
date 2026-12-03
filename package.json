@@ -1,0 +1,10 @@
+{
+  "name": "airc",
+  "version": "0.1.0",
+  "description": "Minimal remote control web app for Claude, Claude in Cursor, Cursor IDE, and Antigravity IDE",
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test"
+  }
+}
