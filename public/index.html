@@ -2,15 +2,23 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>AIRC — AI &amp; IDE Remote Control</title>
+  <link rel="icon" type="image/svg+xml" href="./logo.svg">
   <link rel="stylesheet" href="./style.css">
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
-  <main class="container">
-    <section id="login-view" class="card stack" hidden>
-      <h1>AIRC Remote Control</h1>
+  <main id="login-view" class="login-shell" hidden>
+    <section class="login-card">
+      <div class="brand-hero">
+        <img src="./logo.svg" alt="AIRC logo" class="logo-lg">
+        <div>
+          <h1>AIRC</h1>
+          <p class="muted">Remote Control for Antigravity, Cursor &amp; Claude</p>
+        </div>
+      </div>
+
       <div id="bridge-box" class="stack">
         <label for="bridge-url">PC Bridge URL (Tailscale)</label>
         <div class="row">
@@ -21,7 +29,7 @@
       </div>
 
       <div id="google-signin-wrap" class="stack" hidden>
-        <p class="muted">Sign in with your Antigravity Google account:</p>
+        <p class="muted">Sign in with your Antigravity Google account</p>
         <div id="google-btn"></div>
       </div>
 
@@ -35,106 +43,150 @@
       </details>
       <p id="login-error" class="error" role="alert" hidden></p>
     </section>
+  </main>
 
-    <section id="app-view" hidden>
-      <header class="topbar">
+  <div id="app-view" class="app-shell" hidden>
+    <div id="sidebar-backdrop" class="backdrop" hidden></div>
+
+    <aside id="sidebar" class="sidebar" aria-label="Workspace and conversations">
+      <div class="sidebar-top">
         <div class="brand">
-          <span id="sse-dot" class="dot" aria-label="Connection status"></span>
+          <img src="./logo.svg" alt="" class="logo-sm">
           <strong>AIRC</strong>
+          <span class="badge">REMOTE</span>
+          <span id="sse-dot" class="dot" title="Bridge connection"></span>
         </div>
-        <div class="targets" role="tablist" aria-label="AI and IDE targets">
-          <button type="button" class="pill active" data-target="claude">Claude</button>
-          <button type="button" class="pill" data-target="claude-cursor">Claude in Cursor</button>
-          <button type="button" class="pill" data-target="cursor">Cursor</button>
-          <button type="button" class="pill" data-target="antigravity">Antigravity</button>
+        <button id="close-sidebar" type="button" class="icon-btn mobile-only" aria-label="Close sidebar">✕</button>
+      </div>
+
+      <button id="new-chat-btn" type="button" class="btn primary full">+ New chat</button>
+
+      <div class="nav-group">
+        <span class="nav-label">Agent / IDE</span>
+        <div class="target-list" role="tablist" aria-label="AI and IDE targets">
+          <button type="button" class="nav-item active" data-target="claude">Claude Code</button>
+          <button type="button" class="nav-item" data-target="claude-cursor">Claude in Cursor</button>
+          <button type="button" class="nav-item" data-target="cursor">Cursor IDE</button>
+          <button type="button" class="nav-item" data-target="antigravity">Antigravity</button>
         </div>
-        <button id="logout-btn" type="button" class="btn ghost">Sign Out</button>
+      </div>
+
+      <div class="nav-group">
+        <label class="nav-label" for="cwd-select">Workspace</label>
+        <select id="cwd-select"></select>
+      </div>
+
+      <div class="nav-group sessions-group">
+        <div class="row space-between">
+          <span class="nav-label">Conversations</span>
+          <button id="refresh-sessions" type="button" class="icon-btn" title="Refresh conversations" aria-label="Refresh conversations">↻</button>
+        </div>
+        <div id="session-list" class="session-list" role="list"></div>
+      </div>
+
+      <div class="sidebar-foot">
+        <button id="open-tools-btn" type="button" class="btn ghost full">IDE &amp; Terminal</button>
+        <button id="logout-btn" type="button" class="btn ghost full">Sign Out</button>
+      </div>
+    </aside>
+
+    <section class="chat-main">
+      <header class="chat-header">
+        <div class="row">
+          <button id="menu-btn" type="button" class="icon-btn mobile-only" aria-label="Open sidebar">☰</button>
+          <span id="active-target-pill" class="target-chip">Claude Code</span>
+          <h2 id="chat-title" class="chat-title">New conversation</h2>
+        </div>
+        <div class="row">
+          <span id="run-badge" class="run-badge" hidden>Streaming…</span>
+          <button id="header-tools-btn" type="button" class="btn ghost">Tools</button>
+        </div>
       </header>
 
-      <section id="approvals-box" class="card warn" hidden aria-live="polite">
-        <h2>Pending Approvals</h2>
-        <div id="approvals-list" class="stack"></div>
+      <section id="approvals-box" class="banner warn" hidden aria-live="polite">
+        <div class="banner-inner">
+          <strong>Pending Approvals</strong>
+          <div id="approvals-list" class="stack"></div>
+        </div>
       </section>
 
-      <section id="ag-config-box" class="card" hidden>
-        <h2>Connect Antigravity</h2>
-        <p class="muted">Set `ANTIGRAVITY_LS_ADDRESS` &amp; `ANTIGRAVITY_CSRF_TOKEN` or paste them below.</p>
-        <form id="ag-config-form" class="row">
-          <label class="sr-only" for="ag-addr">LS Address</label>
-          <input id="ag-addr" type="text" placeholder="127.0.0.1:PORT" required>
-          <label class="sr-only" for="ag-csrf">CSRF Token</label>
-          <input id="ag-csrf" type="password" placeholder="CSRF Token" required>
-          <button type="submit" class="btn">Connect</button>
-        </form>
+      <section id="ag-config-box" class="banner" hidden>
+        <div class="banner-inner">
+          <strong>Connect Antigravity</strong>
+          <form id="ag-config-form" class="row">
+            <label class="sr-only" for="ag-addr">LS Address</label>
+            <input id="ag-addr" type="text" placeholder="127.0.0.1:PORT" required>
+            <label class="sr-only" for="ag-csrf">CSRF Token</label>
+            <input id="ag-csrf" type="password" placeholder="CSRF Token" required>
+            <button type="submit" class="btn primary">Connect</button>
+          </form>
+        </div>
       </section>
 
-      <section class="card stack">
-        <div class="grid-2">
-          <div>
-            <label for="cwd-select">Workspace</label>
-            <select id="cwd-select"></select>
-          </div>
-          <div>
-            <label for="session-select">Session</label>
-            <div class="row">
-              <select id="session-select"></select>
-              <button id="refresh-sessions" type="button" class="btn">Refresh</button>
-            </div>
+      <div id="chat-feed" class="chat-feed" aria-live="polite">
+        <div id="empty-state" class="empty-state">
+          <img src="./logo.svg" alt="" class="logo-lg">
+          <h2>What would you like to build?</h2>
+          <p class="muted">Send prompts, stream responses, approve tools, and run commands remotely.</p>
+          <div class="starter-grid">
+            <button type="button" class="starter-chip" data-prompt="Summarize the git status and recent changes in this workspace.">Summarize git status &amp; changes</button>
+            <button type="button" class="starter-chip" data-prompt="Run the test suite and report any failures.">Run tests &amp; check failures</button>
+            <button type="button" class="starter-chip" data-prompt="Inspect the project structure and suggest the next improvement.">Inspect project structure</button>
           </div>
         </div>
+      </div>
 
-        <form id="prompt-form" class="stack">
-          <label for="prompt-input">Prompt <span class="muted">(Ctrl/Cmd + Enter to send)</span></label>
-          <textarea id="prompt-input" rows="3" placeholder="Ask Claude, Cursor, or Antigravity..." required></textarea>
-          <div class="row space-between">
-            <label class="check">
-              <input id="prompt-approval" type="checkbox">
-              <span>Require approval before running</span>
-            </label>
+      <footer class="composer-wrap">
+        <form id="prompt-form" class="composer">
+          <label class="sr-only" for="prompt-input">Message</label>
+          <textarea id="prompt-input" rows="1" placeholder="Ask anything… (Enter to send, Shift+Enter for newline)" required></textarea>
+          <div class="composer-bar">
+            <div class="row">
+              <label class="check">
+                <input id="prompt-approval" type="checkbox">
+                <span>Require approval</span>
+              </label>
+            </div>
             <div class="row">
               <button id="stop-btn" type="button" class="btn danger" hidden>Stop</button>
-              <button type="submit" class="btn primary">Send</button>
+              <button id="send-btn" type="submit" class="btn primary">Send ↑</button>
             </div>
           </div>
         </form>
-      </section>
-
-      <section class="card stack">
-        <div class="row space-between">
-          <h2>Live Output</h2>
-          <button id="clear-log" type="button" class="btn ghost">Clear</button>
-        </div>
-        <pre id="output" class="console" aria-live="polite"></pre>
-      </section>
-
-      <section class="card grid-2">
-        <form id="ide-form" class="stack">
-          <h2>Open in IDE</h2>
-          <label for="ide-path">File or Folder Path</label>
-          <input id="ide-path" type="text" placeholder="src/server.js">
-          <div class="row">
-            <label class="sr-only" for="ide-line">Line</label>
-            <input id="ide-line" type="number" min="1" placeholder="Line (optional)">
-            <button type="submit" class="btn">Open</button>
-          </div>
-          <p id="ide-status" class="muted"></p>
-        </form>
-
-        <form id="term-form" class="stack">
-          <h2>Quick Terminal</h2>
-          <label for="term-cmd">Command</label>
-          <input id="term-cmd" type="text" placeholder="git status" required>
-          <div class="row space-between">
-            <label class="check">
-              <input id="term-approval" type="checkbox" checked>
-              <span>Require approval</span>
-            </label>
-            <button type="submit" class="btn">Run</button>
-          </div>
-        </form>
-      </section>
+      </footer>
     </section>
-  </main>
+
+    <aside id="tools-drawer" class="tools-drawer" hidden aria-label="IDE and Terminal tools">
+      <div class="row space-between">
+        <h3>IDE &amp; Quick Terminal</h3>
+        <button id="close-tools-btn" type="button" class="icon-btn" aria-label="Close tools">✕</button>
+      </div>
+
+      <form id="ide-form" class="stack">
+        <label for="ide-path">Open File or Folder in IDE</label>
+        <input id="ide-path" type="text" placeholder="src/server.js">
+        <div class="row">
+          <label class="sr-only" for="ide-line">Line</label>
+          <input id="ide-line" type="number" min="1" placeholder="Line (optional)">
+          <button type="submit" class="btn">Open</button>
+        </div>
+        <p id="ide-status" class="muted"></p>
+      </form>
+
+      <form id="term-form" class="stack">
+        <label for="term-cmd">Quick Terminal</label>
+        <input id="term-cmd" type="text" placeholder="git status" required>
+        <div class="row space-between">
+          <label class="check">
+            <input id="term-approval" type="checkbox" checked>
+            <span>Require approval</span>
+          </label>
+          <button type="submit" class="btn primary">Run</button>
+        </div>
+      </form>
+    </aside>
+  </div>
+
   <script type="module" src="./app.js"></script>
 </body>
 </html>
