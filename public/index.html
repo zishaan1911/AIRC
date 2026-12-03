@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="theme-color" content="#000000">
+  <meta id="theme-color-meta" name="theme-color" content="#000000">
   <title>Antigravity RC</title>
   <link rel="icon" type="image/png" href="./logo.png">
   <link rel="apple-touch-icon" href="./logo.png">
@@ -14,7 +14,8 @@
 </head>
 <body>
   <main id="login-view" class="login-shell" hidden>
-    <section class="login-card">
+    <div class="ambient-glow" aria-hidden="true"></div>
+    <section class="login-card glass-surface">
       <div class="brand-hero">
         <div class="logo-badge">
           <img src="./logo.png" alt="Antigravity RC logo" class="logo-lg">
@@ -41,7 +42,7 @@
 
       <details id="token-details">
         <summary class="muted">Or sign in with access token</summary>
-        <form id="login-form" class="stack" style="margin-top: 10px;">
+        <form id="login-form" class="stack token-form">
           <label for="token-input">Access Token</label>
           <input id="token-input" type="password" autocomplete="current-password" required placeholder="Paste .airc-token">
           <button type="submit" class="btn primary">Sign In</button>
@@ -61,10 +62,15 @@
           <strong>Antigravity RC</strong>
           <span id="sse-dot" class="dot" title="Bridge connection"></span>
         </div>
-        <button id="close-sidebar" type="button" class="icon-btn mobile-only" aria-label="Close sidebar">✕</button>
+        <button id="close-sidebar" type="button" class="icon-btn mobile-only" aria-label="Close sidebar">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
       </div>
 
-      <button id="new-chat-btn" type="button" class="btn primary full">+ New Chat</button>
+      <button id="new-chat-btn" type="button" class="btn primary full new-chat-cta">
+        <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        <span>New Chat</span>
+      </button>
 
       <div class="nav-group">
         <span class="nav-label">Agent / IDE</span>
@@ -84,49 +90,82 @@
       <div class="nav-group sessions-group">
         <div class="row space-between">
           <span class="nav-label">Conversations</span>
-          <button id="refresh-sessions" type="button" class="icon-btn" title="Refresh conversations" aria-label="Refresh conversations">↻</button>
+          <button id="refresh-sessions" type="button" class="icon-btn icon-btn-sm" title="Refresh conversations" aria-label="Refresh conversations">
+            <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>
+          </button>
         </div>
         <div id="session-list" class="session-list" role="list"></div>
       </div>
 
       <div class="sidebar-foot">
-        <button id="open-tools-btn" type="button" class="btn ghost full">IDE &amp; Terminal</button>
+        <div class="sidebar-foot-row">
+          <button id="open-tools-btn" type="button" class="btn ghost full">IDE &amp; Terminal</button>
+          <button id="theme-toggle" type="button" class="icon-btn glass-btn" title="Switch theme" aria-label="Switch light or dark theme">
+            <svg class="icon icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+            <svg class="icon icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z"/></svg>
+          </button>
+        </div>
         <button id="logout-btn" type="button" class="btn ghost full">Sign Out</button>
       </div>
     </aside>
 
     <section class="chat-main">
+      <div class="ambient-glow" aria-hidden="true"></div>
+
       <header class="chat-header">
         <div class="header-left">
-          <button id="menu-btn" type="button" class="icon-btn mobile-only" aria-label="Open sidebar">☰</button>
+          <button id="menu-btn" type="button" class="icon-btn glass-pill mobile-only" aria-label="Open sidebar">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+          </button>
         </div>
-        <div class="header-center">
-          <h2 id="chat-title" class="chat-title">New conversation</h2>
-          <span id="active-target-pill" class="header-sub">Claude Code</span>
-        </div>
-        <div class="header-right">
+
+        <div class="header-center glass-pill">
+          <img src="./logo.png" alt="" class="header-logo">
+          <div class="header-title-wrap">
+            <h2 id="chat-title" class="chat-title">New conversation</h2>
+            <span id="active-target-pill" class="header-sub">Claude Code</span>
+          </div>
           <span id="run-badge" class="run-badge" hidden>Live</span>
-          <button id="header-new-chat" type="button" class="icon-btn mobile-only" aria-label="New chat">+</button>
-          <button id="header-tools-btn" type="button" class="btn ghost">Tools</button>
+        </div>
+
+        <div class="header-right">
+          <button id="header-new-chat" type="button" class="icon-btn glass-pill mobile-only" aria-label="New chat">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+          <button id="header-tools-btn" type="button" class="btn glass-pill header-tools-btn">Tools</button>
         </div>
       </header>
 
-      <div class="mobile-targets" role="tablist" aria-label="Quick target switcher">
-        <button type="button" class="target-pill active" data-target="claude">Claude</button>
-        <button type="button" class="target-pill" data-target="claude-cursor">Claude in Cursor</button>
-        <button type="button" class="target-pill" data-target="cursor">Cursor</button>
-        <button type="button" class="target-pill" data-target="antigravity">Antigravity</button>
+      <div class="mobile-targets-wrap">
+        <div class="mobile-targets" role="tablist" aria-label="Quick target switcher">
+          <button type="button" class="target-pill active" data-target="claude">Claude</button>
+          <button type="button" class="target-pill" data-target="claude-cursor">C·Cursor</button>
+          <button type="button" class="target-pill" data-target="cursor">Cursor</button>
+          <button type="button" class="target-pill" data-target="antigravity">Antigravity</button>
+        </div>
       </div>
 
       <section id="approvals-box" class="banner warn" hidden aria-live="polite">
         <div class="banner-inner">
-          <strong>Pending Approvals</strong>
+          <div class="banner-head">
+            <span class="approval-dot" aria-hidden="true"></span>
+            <strong>Action Approval Required</strong>
+          </div>
           <div id="approvals-list" class="stack"></div>
         </div>
       </section>
 
-      <section id="ag-config-box" class="banner" hidden>
+      <section id="ag-live-bar" class="banner" hidden>
         <div class="banner-inner">
+          <div class="row space-between">
+            <span class="muted">Prompts open a new thread in Antigravity IDE. For in-place replies to open IDE chats:</span>
+            <a href="https://antigravity.google.com" target="_blank" rel="noopener noreferrer" class="btn primary">Open Antigravity Live RC ↗</a>
+          </div>
+        </div>
+      </section>
+
+      <section id="ag-config-box" class="banner" hidden>
+        <div class="banner-inner glass-surface ag-card">
           <strong>Connect Antigravity</strong>
           <form id="ag-config-form" class="row">
             <label class="sr-only" for="ag-addr">LS Address</label>
@@ -140,42 +179,52 @@
 
       <div id="chat-feed" class="chat-feed" aria-live="polite">
         <div id="empty-state" class="empty-state">
-          <div class="logo-badge">
+          <div class="logo-badge logo-hero">
             <img src="./logo.png" alt="" class="logo-lg">
           </div>
           <h2>Antigravity RC</h2>
-          <p class="muted">Send prompts, stream replies, approve tools, and run commands from anywhere.</p>
+          <p class="muted">Prompt agents, stream replies, approve tools, and control your IDE from anywhere.</p>
           <div class="starter-grid">
-            <button type="button" class="starter-chip" data-prompt="Summarize the git status and recent changes in this workspace.">Summarize git status</button>
-            <button type="button" class="starter-chip" data-prompt="Run the test suite and report any failures.">Run tests</button>
-            <button type="button" class="starter-chip" data-prompt="Inspect the project structure and suggest the next improvement.">Inspect project</button>
+            <button type="button" class="starter-chip glass-pill" data-prompt="Summarize the git status and recent changes in this workspace.">Summarize git status</button>
+            <button type="button" class="starter-chip glass-pill" data-prompt="Run the test suite and report any failures.">Run tests</button>
+            <button type="button" class="starter-chip glass-pill" data-prompt="Inspect the project structure and suggest the next improvement.">Inspect project</button>
           </div>
         </div>
       </div>
 
+      <button id="scroll-bottom-btn" type="button" class="scroll-bottom-btn glass-pill" hidden aria-label="Scroll to latest message">
+        <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12l7 7 7-7"/></svg>
+      </button>
+
       <footer class="composer-wrap">
-        <form id="prompt-form" class="composer">
+        <form id="prompt-form" class="composer glass-surface">
           <label class="sr-only" for="prompt-input">Message</label>
-          <textarea id="prompt-input" rows="1" placeholder="Message…" required></textarea>
+          <textarea id="prompt-input" rows="1" placeholder="Message Antigravity RC…" required></textarea>
           <div class="composer-bar">
-            <label class="check">
+            <label class="approval-toggle">
               <input id="prompt-approval" type="checkbox">
-              <span>Require approval</span>
+              <span class="approval-toggle-pill">Approve first</span>
             </label>
             <div class="row">
-              <button id="stop-btn" type="button" class="circle-btn danger" hidden aria-label="Stop">■</button>
-              <button id="send-btn" type="submit" class="circle-btn primary" aria-label="Send">↑</button>
+              <button id="stop-btn" type="button" class="circle-btn danger" hidden aria-label="Stop">
+                <svg class="icon icon-xs" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/></svg>
+              </button>
+              <button id="send-btn" type="submit" class="circle-btn primary" aria-label="Send">
+                <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+              </button>
             </div>
           </div>
         </form>
       </footer>
     </section>
 
-    <aside id="tools-drawer" class="tools-drawer" hidden aria-label="IDE and Terminal tools">
+    <aside id="tools-drawer" class="tools-drawer glass-surface" hidden aria-label="IDE and Terminal tools">
       <div class="sheet-grabber mobile-only" aria-hidden="true"></div>
       <div class="row space-between">
         <h3>IDE &amp; Quick Terminal</h3>
-        <button id="close-tools-btn" type="button" class="icon-btn" aria-label="Close tools">✕</button>
+        <button id="close-tools-btn" type="button" class="icon-btn icon-btn-sm" aria-label="Close tools">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
       </div>
 
       <form id="ide-form" class="stack">

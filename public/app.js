@@ -20,10 +20,31 @@ function readInitialBridge() {
   return (localStorage.getItem('airc_bridge_url') || '').replace(/\/+$/, '');
 }
 
+function readInitialTarget() {
+  const saved = localStorage.getItem('airc_target') || '';
+  return TARGET_LABELS[saved] ? saved : 'claude';
+}
+
+function applyTheme(theme) {
+  const resolved = theme === 'light' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = resolved;
+  const meta = $('theme-color-meta');
+  if (meta) meta.setAttribute('content', resolved === 'light' ? '#f5f5f7' : '#000000');
+}
+
+function initTheme() {
+  const saved = localStorage.getItem('airc_theme');
+  if (saved === 'light' || saved === 'dark') {
+    applyTheme(saved);
+  } else {
+    applyTheme(window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+  }
+}
+
 const state = {
   bridgeUrl: readInitialBridge(),
   sessionToken: localStorage.getItem('airc_session_token') || '',
-  target: 'claude',
+  target: readInitialTarget(),
   sessionId: '',
   roots: [],
   activeTaskId: null,
@@ -127,7 +148,7 @@ function renderMarkdown(container, text) {
       langEl.textContent = lang || 'code';
       const copyBtn = document.createElement('button');
       copyBtn.type = 'button';
-      copyBtn.className = 'btn ghost';
+      copyBtn.className = 'code-copy-btn';
       copyBtn.textContent = 'Copy';
       copyBtn.onclick = async () => {
         await navigator.clipboard?.writeText(codeText);
@@ -147,9 +168,24 @@ function renderMarkdown(container, text) {
   }
 }
 
-function scrollFeed() {
+function isNearBottom(feed) {
+  return feed.scrollHeight - feed.scrollTop - feed.clientHeight < 96;
+}
+
+function updateScrollBtn() {
   const feed = $('chat-feed');
-  feed.scrollTop = feed.scrollHeight;
+  const btn = $('scroll-bottom-btn');
+  if (!btn) return;
+  const hasMsgs = feed.querySelector('.msg') !== null;
+  btn.hidden = !hasMsgs || isNearBottom(feed);
+}
+
+function scrollFeed(force = false) {
+  const feed = $('chat-feed');
+  if (force || isNearBottom(feed)) {
+    feed.scrollTop = feed.scrollHeight;
+  }
+  updateScrollBtn();
 }
 
 function clearChat(title = 'New conversation') {
@@ -178,7 +214,7 @@ function appendMessage(role, text, { streaming = false, label = '' } = {}) {
   else renderMarkdown(body, text);
   wrap.append(body);
   $('chat-feed').append(wrap);
-  scrollFeed();
+  scrollFeed(role === 'user');
   return { wrap, body, raw: text };
 }
 
@@ -196,24 +232,28 @@ function renderApprovals(items) {
   for (const item of items) {
     const card = document.createElement('div');
     card.className = 'approval-item';
+    const head = document.createElement('div');
+    head.className = 'approval-head';
     const title = document.createElement('strong');
-    title.textContent = `[${item.target}] ${item.title}`;
-    const detail = document.createElement('pre');
-    detail.textContent = item.detail;
+    title.className = 'approval-title';
+    title.textContent = `[${TARGET_LABELS[item.target] || item.target}] ${item.title}`;
     const actions = document.createElement('div');
-    actions.className = 'row';
+    actions.className = 'approval-actions';
     const yes = document.createElement('button');
     yes.type = 'button';
-    yes.className = 'btn primary';
-    yes.textContent = 'Approve';
+    yes.className = 'btn btn-allow';
+    yes.textContent = 'Allow';
     yes.onclick = () => api(`/api/approvals/${item.id}`, { method: 'POST', body: { approved: true } });
     const no = document.createElement('button');
     no.type = 'button';
-    no.className = 'btn danger';
-    no.textContent = 'Reject';
+    no.className = 'btn btn-deny';
+    no.textContent = 'Deny';
     no.onclick = () => api(`/api/approvals/${item.id}`, { method: 'POST', body: { approved: false } });
     actions.append(yes, no);
-    card.append(title, detail, actions);
+    head.append(title, actions);
+    const detail = document.createElement('pre');
+    detail.textContent = item.detail;
+    card.append(head, detail);
     list.append(card);
   }
 }
@@ -243,6 +283,7 @@ async function openSession(s) {
       appendMessage('assistant', `Resumed session \`${s.id}\`. Send a prompt to continue.`);
     } else {
       for (const m of messages) appendMessage(m.role === 'user' ? 'user' : 'assistant', m.text);
+      scrollFeed(true);
     }
   } catch (err) {
     appendMessage('assistant', `Could not load history: ${err.message}`);
@@ -425,7 +466,7 @@ async function bootApp() {
       opt.textContent = root;
       cwdSel.append(opt);
     }
-    $('ag-config-box').hidden = !(state.target === 'antigravity' && !state.antigravityConfigured);
+    syncTargetUi(state.target);
     renderApprovals(s.pendingApprovals || []);
     connectEvents();
     await loadSessions();
@@ -502,11 +543,19 @@ $('logout-btn').addEventListener('click', async () => {
   await bootApp();
 });
 
+function syncTargetUi(target) {
+  const label = TARGET_LABELS[target] || target;
+  document.querySelectorAll('[data-target]').forEach((b) => b.classList.toggle('active', b.dataset.target === target));
+  $('active-target-pill').textContent = label;
+  $('prompt-input').placeholder = `Message ${label}…`;
+  $('ag-live-bar').hidden = target !== 'antigravity';
+  $('ag-config-box').hidden = !(target === 'antigravity' && !state.antigravityConfigured);
+}
+
 function selectTarget(target) {
   state.target = target;
-  document.querySelectorAll('[data-target]').forEach((b) => b.classList.toggle('active', b.dataset.target === target));
-  $('active-target-pill').textContent = TARGET_LABELS[target] || target;
-  $('ag-config-box').hidden = !(target === 'antigravity' && !state.antigravityConfigured);
+  localStorage.setItem('airc_target', target);
+  syncTargetUi(target);
   clearChat();
   toggleSidebar(false);
   void loadSessions();
@@ -613,4 +662,13 @@ $('ag-config-form').addEventListener('submit', async (e) => {
   await loadSessions();
 });
 
+$('theme-toggle').addEventListener('click', () => {
+  const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+  localStorage.setItem('airc_theme', next);
+  applyTheme(next);
+});
+$('chat-feed').addEventListener('scroll', updateScrollBtn, { passive: true });
+$('scroll-bottom-btn').addEventListener('click', () => scrollFeed(true));
+
+initTheme();
 void bootApp();
