@@ -50,14 +50,18 @@ function Set-StartupShortcut($enable) {
 function Get-TailscaleServeUrl {
   try {
     $raw = & tailscale status --json 2>$null
-    if ($LASTEXITCODE -ne 0 -or -not $raw) { return '' }
+    if ($LASTEXITCODE -ne 0 -or -not $raw) { return @{ url = ''; mode = '' } }
     $st = $raw | ConvertFrom-Json
-    if ($st.BackendState -ne 'Running' -or -not $st.Self.DNSName) { return '' }
+    if ($st.BackendState -ne 'Running' -or -not $st.Self.DNSName) { return @{ url = ''; mode = '' } }
     $dns = ([string]$st.Self.DNSName).TrimEnd('.')
+    & tailscale funnel --bg 4173 2>$null | Out-Null
+    if ($LASTEXITCODE -eq 0) {
+      return @{ url = "https://$dns"; mode = 'Funnel (public)' }
+    }
     & tailscale serve --bg 4173 2>$null | Out-Null
-    return "https://$dns"
+    return @{ url = "https://$dns"; mode = 'Serve (tailnet only)' }
   } catch {
-    return ''
+    return @{ url = ''; mode = '' }
   }
 }
 
@@ -88,9 +92,9 @@ function Start-Bridge {
   $lblBridge.Text = 'Bridge: Running on 127.0.0.1:4173'
 
   $ts = Get-TailscaleServeUrl
-  $script:TailscaleUrl = $ts
-  if ($ts) {
-    $lblTs.Text = "Tailscale Serve: $ts"
+  $script:TailscaleUrl = $ts.url
+  if ($ts.url) {
+    $lblTs.Text = "Tailscale $($ts.mode): $($ts.url)"
   } else {
     $lblTs.Text = 'Tailscale: Not running (start Tailscale app, then click Save & Start)'
   }

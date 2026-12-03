@@ -8,7 +8,7 @@ Minimal, zero-dependency remote control web app for **Claude Code**, **Claude in
    ```bash
    npm run install:win
    ```
-   This installs **AIRC Bridge** in your Start Menu and Desktop. Open it, enter your **Google Email** (same account as Antigravity) and **Google OAuth Client ID** (Authorized JS Origin: `https://zishaan1911.github.io`), then click **Save & Start Bridge**.
+   This installs **AIRC Bridge** in your Start Menu and Desktop. Open it, enter your **Google Email** (same account as Antigravity) and **Google OAuth Client ID** (Authorized JS Origin: `https://zishaan1911.github.io`), then click **Save & Start Bridge** (starts the local server + `tailscale funnel --bg 4173`).
 2. **Open the Web App**:
    Click **Open Web App** (or **Copy Phone Link**) in AIRC Bridge to open `https://zishaan1911.github.io/AIRC/` pre-linked to your Tailscale Serve URL, then click **Sign in with Google**.
 
