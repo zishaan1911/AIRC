@@ -501,17 +501,18 @@ $('logout-btn').addEventListener('click', async () => {
   await bootApp();
 });
 
-document.querySelectorAll('.nav-item[data-target]').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    document.querySelectorAll('.nav-item[data-target]').forEach((b) => b.classList.remove('active'));
-    btn.classList.add('active');
-    state.target = btn.dataset.target;
-    $('active-target-pill').textContent = TARGET_LABELS[state.target] || state.target;
-    $('ag-config-box').hidden = !(state.target === 'antigravity' && !state.antigravityConfigured);
-    clearChat();
-    toggleSidebar(false);
-    void loadSessions();
-  });
+function selectTarget(target) {
+  state.target = target;
+  document.querySelectorAll('[data-target]').forEach((b) => b.classList.toggle('active', b.dataset.target === target));
+  $('active-target-pill').textContent = TARGET_LABELS[target] || target;
+  $('ag-config-box').hidden = !(target === 'antigravity' && !state.antigravityConfigured);
+  clearChat();
+  toggleSidebar(false);
+  void loadSessions();
+}
+
+document.querySelectorAll('[data-target]').forEach((btn) => {
+  btn.addEventListener('click', () => selectTarget(btn.dataset.target));
 });
 
 document.querySelectorAll('.starter-chip[data-prompt]').forEach((btn) => {
@@ -524,14 +525,33 @@ $('new-chat-btn').addEventListener('click', () => {
   $('prompt-input').focus();
 });
 
+$('header-new-chat').addEventListener('click', () => {
+  clearChat();
+  toggleSidebar(false);
+  $('prompt-input').focus();
+});
+
+function setToolsOpen(open) {
+  $('tools-drawer').hidden = !open;
+  if (window.innerWidth <= 820) {
+    $('sidebar-backdrop').hidden = !open && !$('sidebar').classList.contains('open');
+  }
+}
+
 $('cwd-select').addEventListener('change', () => void loadSessions());
 $('refresh-sessions').addEventListener('click', () => void loadSessions());
 $('menu-btn').addEventListener('click', () => toggleSidebar(true));
 $('close-sidebar').addEventListener('click', () => toggleSidebar(false));
-$('sidebar-backdrop').addEventListener('click', () => toggleSidebar(false));
-$('open-tools-btn').addEventListener('click', () => { $('tools-drawer').hidden = !$('tools-drawer').hidden; });
-$('header-tools-btn').addEventListener('click', () => { $('tools-drawer').hidden = !$('tools-drawer').hidden; });
-$('close-tools-btn').addEventListener('click', () => { $('tools-drawer').hidden = true; });
+$('sidebar-backdrop').addEventListener('click', () => {
+  toggleSidebar(false);
+  setToolsOpen(false);
+});
+$('open-tools-btn').addEventListener('click', () => {
+  toggleSidebar(false);
+  setToolsOpen($('tools-drawer').hidden);
+});
+$('header-tools-btn').addEventListener('click', () => setToolsOpen($('tools-drawer').hidden));
+$('close-tools-btn').addEventListener('click', () => setToolsOpen(false));
 
 $('prompt-input').addEventListener('input', autoResizePrompt);
 $('prompt-input').addEventListener('keydown', (e) => {
@@ -571,7 +591,7 @@ $('term-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const command = $('term-cmd').value.trim();
   if (!command) return;
-  $('tools-drawer').hidden = true;
+  setToolsOpen(false);
   appendMessage('user', `$ ${command}`);
   state.streamingMsg = appendMessage('assistant', '', { streaming: true, label: 'Terminal' });
   const { taskId } = await api('/api/terminal', {
