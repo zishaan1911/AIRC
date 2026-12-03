@@ -60,7 +60,8 @@ input, select, textarea, button {
   padding: 8px 10px;
 }
 textarea { width: 100%; resize: vertical; }
-select, input[type="text"], input[type="password"], input[type="number"] { width: 100%; }
+select, input[type="text"], input[type="password"], input[type="number"], input[type="url"] { width: 100%; }
+details > summary { cursor: pointer; }
 .btn { cursor: pointer; background: #21262d; white-space: nowrap; }
 .btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
 .btn.danger { background: var(--danger); border-color: var(--danger); color: #fff; }

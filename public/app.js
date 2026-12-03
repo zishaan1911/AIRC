@@ -1,22 +1,44 @@
 const $ = (id) => document.getElementById(id);
 
+const isLocalHost = ['localhost', '127.0.0.1'].includes(location.hostname);
+
+function readInitialBridge() {
+  const hash = new URLSearchParams(location.hash.replace(/^#/, ''));
+  const fromHash = hash.get('bridge');
+  if (fromHash) {
+    const clean = fromHash.replace(/\/+$/, '');
+    localStorage.setItem('airc_bridge_url', clean);
+    history.replaceState(null, '', location.pathname + location.search);
+    return clean;
+  }
+  const saved = (localStorage.getItem('airc_bridge_url') || '').replace(/\/+$/, '');
+  return saved || (isLocalHost ? '' : '');
+}
+
 const state = {
+  bridgeUrl: readInitialBridge(),
+  sessionToken: localStorage.getItem('airc_session_token') || '',
   target: 'claude',
   roots: [],
   activeTaskId: null,
   antigravityConfigured: false,
-  es: null
+  sseAbort: null
 };
+
+function apiUrl(path) {
+  return `${state.bridgeUrl}${path}`;
+}
 
 async function api(path, opts = {}) {
   const headers = { 'X-Requested-With': 'airc', ...(opts.headers || {}) };
+  if (state.sessionToken) headers.Authorization = `Bearer ${state.sessionToken}`;
   if (opts.body && typeof opts.body !== 'string') {
     headers['Content-Type'] = 'application/json';
     opts.body = JSON.stringify(opts.body);
   }
-  const res = await fetch(path, { ...opts, headers });
+  const res = await fetch(apiUrl(path), { ...opts, headers, credentials: 'include' });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { status: res.status });
   return data;
 }
 
@@ -82,30 +104,115 @@ async function loadSessions() {
   }
 }
 
-function connectEvents() {
-  if (state.es) state.es.close();
-  const es = new EventSource('/api/events');
-  state.es = es;
-  es.onopen = () => $('sse-dot').classList.add('ok');
-  es.onerror = () => $('sse-dot').classList.remove('ok');
-  es.addEventListener('chunk', (e) => {
-    const d = JSON.parse(e.data);
-    appendLog(d.text || '');
-  });
-  es.addEventListener('task_done', (e) => {
-    const d = JSON.parse(e.data);
+function handleSseEvent(event, dataStr) {
+  if (!dataStr) return;
+  const d = JSON.parse(dataStr);
+  if (event === 'chunk') appendLog(d.text || '');
+  else if (event === 'task_done') {
     if (d.taskId === state.activeTaskId) {
       state.activeTaskId = null;
       $('stop-btn').hidden = true;
     }
     if (d.error) appendLog(`\n[error: ${d.error}]\n`);
     else appendLog(`\n[done: code ${d.code ?? 0}]\n`);
-  });
-  es.addEventListener('approval', () => void refreshApprovals());
-  es.addEventListener('approval_resolved', () => void refreshApprovals());
+  } else if (event === 'approval' || event === 'approval_resolved') {
+    void refreshApprovals();
+  }
+}
+
+function connectEvents() {
+  if (state.sseAbort) state.sseAbort.abort();
+  const controller = new AbortController();
+  state.sseAbort = controller;
+
+  const pump = async () => {
+    while (!controller.signal.aborted) {
+      try {
+        const headers = state.sessionToken ? { Authorization: `Bearer ${state.sessionToken}` } : {};
+        const res = await fetch(apiUrl('/api/events'), { headers, credentials: 'include', signal: controller.signal });
+        if (!res.ok || !res.body) throw new Error(`SSE HTTP ${res.status}`);
+        $('sse-dot').classList.add('ok');
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buf = '';
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          const frames = buf.split('\n\n');
+          buf = frames.pop() || '';
+          for (const frame of frames) {
+            let ev = 'message';
+            let data = '';
+            for (const line of frame.split('\n')) {
+              if (line.startsWith('event:')) ev = line.slice(6).trim();
+              else if (line.startsWith('data:')) data += (data ? '\n' : '') + line.slice(5).trim();
+            }
+            if (data) handleSseEvent(ev, data);
+          }
+        }
+      } catch {
+        $('sse-dot').classList.remove('ok');
+        if (controller.signal.aborted) break;
+        await new Promise((r) => setTimeout(r, 3000));
+      }
+    }
+  };
+  void pump();
+}
+
+async function initGoogleSignIn() {
+  $('google-signin-wrap').hidden = true;
+  if (!state.bridgeUrl && !isLocalHost) {
+    $('bridge-status').textContent = 'Enter your PC Tailscale URL (or open the link from AIRC Bridge on Windows).';
+    return;
+  }
+  try {
+    const cfg = await api('/api/auth-config');
+    $('bridge-status').textContent = state.bridgeUrl ? `Connected to ${state.bridgeUrl}` : 'Connected to local bridge';
+    if (!cfg.googleEnabled) return;
+    $('google-signin-wrap').hidden = false;
+    const render = () => {
+      if (!window.google?.accounts?.id) return false;
+      window.google.accounts.id.initialize({
+        client_id: cfg.googleClientId,
+        callback: async ({ credential }) => {
+          $('login-error').hidden = true;
+          try {
+            const res = await api('/api/login/google', { method: 'POST', body: { credential } });
+            if (res.sessionToken) {
+              state.sessionToken = res.sessionToken;
+              localStorage.setItem('airc_session_token', res.sessionToken);
+            }
+            await bootApp();
+          } catch (err) {
+            $('login-error').textContent = err.message;
+            $('login-error').hidden = false;
+          }
+        }
+      });
+      $('google-btn').replaceChildren();
+      window.google.accounts.id.renderButton($('google-btn'), { theme: 'filled_black', size: 'large', width: 280 });
+      return true;
+    };
+    if (!render()) {
+      const iv = setInterval(() => { if (render()) clearInterval(iv); }, 250);
+      setTimeout(() => clearInterval(iv), 10_000);
+    }
+  } catch (err) {
+    $('bridge-status').textContent = `Cannot reach bridge: ${err.message}`;
+  }
 }
 
 async function bootApp() {
+  $('bridge-box').hidden = isLocalHost && !state.bridgeUrl;
+  $('bridge-url').value = state.bridgeUrl;
+  if (!state.bridgeUrl && !isLocalHost) {
+    $('login-view').hidden = false;
+    $('app-view').hidden = true;
+    await initGoogleSignIn();
+    return;
+  }
   try {
     const s = await api('/api/state');
     $('login-view').hidden = true;
@@ -124,17 +231,32 @@ async function bootApp() {
     renderApprovals(s.pendingApprovals || []);
     connectEvents();
     await loadSessions();
-  } catch {
+  } catch (err) {
+    if (err.status === 401) {
+      state.sessionToken = '';
+      localStorage.removeItem('airc_session_token');
+    }
     $('login-view').hidden = false;
     $('app-view').hidden = true;
+    await initGoogleSignIn();
   }
 }
+
+$('connect-bridge').addEventListener('click', async () => {
+  state.bridgeUrl = $('bridge-url').value.trim().replace(/\/+$/, '');
+  localStorage.setItem('airc_bridge_url', state.bridgeUrl);
+  await bootApp();
+});
 
 $('login-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   $('login-error').hidden = true;
   try {
-    await api('/api/login', { method: 'POST', body: { token: $('token-input').value } });
+    const res = await api('/api/login', { method: 'POST', body: { token: $('token-input').value } });
+    if (res.sessionToken) {
+      state.sessionToken = res.sessionToken;
+      localStorage.setItem('airc_session_token', res.sessionToken);
+    }
     $('token-input').value = '';
     await bootApp();
   } catch (err) {
@@ -144,8 +266,10 @@ $('login-form').addEventListener('submit', async (e) => {
 });
 
 $('logout-btn').addEventListener('click', async () => {
-  await api('/api/logout', { method: 'POST' });
-  if (state.es) state.es.close();
+  try { await api('/api/logout', { method: 'POST' }); } catch {}
+  state.sessionToken = '';
+  localStorage.removeItem('airc_session_token');
+  if (state.sseAbort) state.sseAbort.abort();
   await bootApp();
 });
 

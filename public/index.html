@@ -4,19 +4,36 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>AIRC — AI &amp; IDE Remote Control</title>
-  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="./style.css">
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
   <main class="container">
-    <section id="login-view" class="card" hidden>
+    <section id="login-view" class="card stack" hidden>
       <h1>AIRC Remote Control</h1>
-      <p class="muted">Enter your AIRC access token to connect.</p>
-      <form id="login-form" class="stack">
-        <label for="token-input">Access Token</label>
-        <input id="token-input" type="password" autocomplete="current-password" required placeholder="Paste .airc-token">
-        <button type="submit" class="btn primary">Sign In</button>
-        <p id="login-error" class="error" role="alert" hidden></p>
-      </form>
+      <div id="bridge-box" class="stack">
+        <label for="bridge-url">PC Bridge URL (Tailscale)</label>
+        <div class="row">
+          <input id="bridge-url" type="url" placeholder="https://your-pc.tailnet.ts.net">
+          <button id="connect-bridge" type="button" class="btn">Connect</button>
+        </div>
+        <p id="bridge-status" class="muted"></p>
+      </div>
+
+      <div id="google-signin-wrap" class="stack" hidden>
+        <p class="muted">Sign in with your Antigravity Google account:</p>
+        <div id="google-btn"></div>
+      </div>
+
+      <details id="token-details">
+        <summary class="muted">Or sign in with access token</summary>
+        <form id="login-form" class="stack" style="margin-top: 10px;">
+          <label for="token-input">Access Token</label>
+          <input id="token-input" type="password" autocomplete="current-password" required placeholder="Paste .airc-token">
+          <button type="submit" class="btn primary">Sign In</button>
+        </form>
+      </details>
+      <p id="login-error" class="error" role="alert" hidden></p>
     </section>
 
     <section id="app-view" hidden>
@@ -118,6 +135,6 @@
       </section>
     </section>
   </main>
-  <script type="module" src="/app.js"></script>
+  <script type="module" src="./app.js"></script>
 </body>
 </html>
