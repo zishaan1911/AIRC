@@ -30,13 +30,20 @@ function apiUrl(path) {
 }
 
 async function api(path, opts = {}) {
-  const headers = { 'X-Requested-With': 'airc', ...(opts.headers || {}) };
+  const method = (opts.method || 'GET').toUpperCase();
+  const headers = { ...(opts.headers || {}) };
+  if (method !== 'GET' && method !== 'HEAD') headers['X-Requested-With'] = 'airc';
   if (state.sessionToken) headers.Authorization = `Bearer ${state.sessionToken}`;
   if (opts.body && typeof opts.body !== 'string') {
     headers['Content-Type'] = 'application/json';
     opts.body = JSON.stringify(opts.body);
   }
-  const res = await fetch(apiUrl(path), { ...opts, headers, credentials: 'include' });
+  const res = await fetch(apiUrl(path), {
+    ...opts,
+    method,
+    headers,
+    credentials: state.bridgeUrl ? 'omit' : 'same-origin'
+  });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { status: res.status });
   return data;
@@ -129,7 +136,11 @@ function connectEvents() {
     while (!controller.signal.aborted) {
       try {
         const headers = state.sessionToken ? { Authorization: `Bearer ${state.sessionToken}` } : {};
-        const res = await fetch(apiUrl('/api/events'), { headers, credentials: 'include', signal: controller.signal });
+        const res = await fetch(apiUrl('/api/events'), {
+          headers,
+          credentials: state.bridgeUrl ? 'omit' : 'same-origin',
+          signal: controller.signal
+        });
         if (!res.ok || !res.body) throw new Error(`SSE HTTP ${res.status}`);
         $('sse-dot').classList.add('ok');
         const reader = res.body.getReader();
@@ -200,7 +211,7 @@ async function initGoogleSignIn() {
       setTimeout(() => clearInterval(iv), 10_000);
     }
   } catch (err) {
-    $('bridge-status').textContent = `Cannot reach bridge: ${err.message}`;
+    $('bridge-status').textContent = `Cannot reach bridge (${err.message}). Make sure Tailscale is ON on this device and AIRC Bridge is running on your PC.`;
   }
 }
 
