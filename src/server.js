@@ -32,7 +32,8 @@ const STATIC_FILES = {
   '/index.html': { file: 'index.html', type: 'text/html; charset=utf-8' },
   '/style.css': { file: 'style.css', type: 'text/css; charset=utf-8' },
   '/app.js': { file: 'app.js', type: 'application/javascript; charset=utf-8' },
-  '/logo.svg': { file: 'logo.svg', type: 'image/svg+xml' }
+  '/logo.svg': { file: 'logo.svg', type: 'image/svg+xml' },
+  '/logo.png': { file: 'logo.png', type: 'image/png' }
 };
 const MAX_BODY_BYTES = 256 * 1024;
 
