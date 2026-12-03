@@ -49,6 +49,51 @@ export function listSessions(cwd) {
   return items.sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, 20).map(({ mtimeMs, ...rest }) => rest);
 }
 
+function extractMessageText(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content
+    .filter((p) => p && p.type === 'text' && typeof p.text === 'string')
+    .map((p) => p.text)
+    .join('\n');
+}
+
+/** Read user and assistant messages from a Claude JSONL session file. */
+export function getSessionMessages(sessionId, cwd) {
+  if (typeof sessionId !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(sessionId)) {
+    throw new Error('Invalid session ID');
+  }
+  const root = path.join(os.homedir(), '.claude', 'projects');
+  if (!fs.existsSync(root)) return [];
+
+  const candidateDirs = cwd
+    ? [path.join(root, encodeProjectDir(cwd))]
+    : fs.readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => path.join(root, e.name));
+
+  let filePath = '';
+  for (const dir of candidateDirs) {
+    const p = path.join(dir, `${sessionId}.jsonl`);
+    if (fs.existsSync(p)) {
+      filePath = p;
+      break;
+    }
+  }
+  if (!filePath) return [];
+
+  const messages = [];
+  for (const line of fs.readFileSync(filePath, 'utf8').split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    try {
+      const obj = JSON.parse(line);
+      if (obj.type !== 'user' && obj.type !== 'assistant') continue;
+      const text = extractMessageText(obj.message?.content).trim();
+      if (!text) continue;
+      messages.push({ role: obj.type, text, timestamp: obj.timestamp || '' });
+    } catch {}
+  }
+  return messages.slice(-100);
+}
+
 function extractText(msg) {
   if (msg.type === 'stream_event' && msg.event?.delta?.type === 'text_delta') {
     return msg.event.delta.text || '';

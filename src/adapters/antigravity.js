@@ -1,3 +1,7 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
 const config = {
   address: process.env.ANTIGRAVITY_LS_ADDRESS || '',
   csrfToken: process.env.ANTIGRAVITY_CSRF_TOKEN || ''
@@ -41,6 +45,41 @@ export async function listSessions() {
     runState: c.state?.runState || 'RUN_STATE_IDLE',
     updatedAt: c.state?.updateTime || c.metadata?.createTime || ''
   }));
+}
+
+/** Read user and assistant messages from Antigravity's local transcript.jsonl or GetConversation. */
+export async function getSessionMessages(conversationId) {
+  if (typeof conversationId !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(conversationId)) {
+    throw new Error('Invalid session ID');
+  }
+  const appData = process.env.ANTIGRAVITY_APP_DATA_DIR || path.join(os.homedir(), '.gemini', 'antigravity');
+  const transcriptPath = path.join(appData, 'brain', conversationId, '.system_generated', 'logs', 'transcript.jsonl');
+
+  if (fs.existsSync(transcriptPath)) {
+    const messages = [];
+    for (const line of fs.readFileSync(transcriptPath, 'utf8').split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      try {
+        const obj = JSON.parse(line);
+        if (obj.source === 'USER' && typeof obj.content === 'string' && obj.content.trim()) {
+          messages.push({ role: 'user', text: obj.content.trim(), timestamp: obj.created_at || '' });
+        } else if (
+          obj.source === 'MODEL' &&
+          obj.type !== 'GENERIC' &&
+          typeof obj.content === 'string' &&
+          obj.content.trim()
+        ) {
+          messages.push({ role: 'assistant', text: obj.content.trim(), timestamp: obj.created_at || '' });
+        }
+      } catch {}
+    }
+    return messages.slice(-100);
+  }
+
+  if (!isAntigravityConfigured()) return [];
+  const got = await callConversationService('GetConversation', { conversationId });
+  const summary = got.state?.summary;
+  return summary ? [{ role: 'assistant', text: summary, timestamp: got.state?.updateTime || '' }] : [];
 }
 
 /** Create an Antigravity conversation with a prompt and poll runState until idle. */

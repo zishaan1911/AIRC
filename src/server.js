@@ -31,7 +31,8 @@ const STATIC_FILES = {
   '/': { file: 'index.html', type: 'text/html; charset=utf-8' },
   '/index.html': { file: 'index.html', type: 'text/html; charset=utf-8' },
   '/style.css': { file: 'style.css', type: 'text/css; charset=utf-8' },
-  '/app.js': { file: 'app.js', type: 'application/javascript; charset=utf-8' }
+  '/app.js': { file: 'app.js', type: 'application/javascript; charset=utf-8' },
+  '/logo.svg': { file: 'logo.svg', type: 'image/svg+xml' }
 };
 const MAX_BODY_BYTES = 256 * 1024;
 
@@ -199,6 +200,21 @@ export function createServer(options = {}) {
           return sendJson(res, 200, { sessions: await antigravity.listSessions() });
         }
         return sendJson(res, 400, { error: 'Unknown target' });
+      }
+
+      const messagesMatch = pathname.match(/^\/api\/sessions\/([^/]+)\/messages$/);
+      if (req.method === 'GET' && messagesMatch) {
+        const sessionId = decodeURIComponent(messagesMatch[1]);
+        const target = url.searchParams.get('target') || 'claude';
+        const cwdParam = url.searchParams.get('cwd');
+        const cwd = cwdParam ? resolveSafePath(cwdParam, allowedRoots) : allowedRoots[0];
+        if (target === 'claude' || target === 'claude-cursor') {
+          return sendJson(res, 200, { messages: claude.getSessionMessages(sessionId, cwd) });
+        }
+        if (target === 'antigravity') {
+          return sendJson(res, 200, { messages: await antigravity.getSessionMessages(sessionId) });
+        }
+        return sendJson(res, 200, { messages: [] });
       }
 
       if (req.method === 'POST' && pathname === '/api/prompt') {
