@@ -57,19 +57,3 @@ export function resolveCursorAgentBin() {
     return null;
   }
 }
-
-/** Return Antigravity CLI (agy) binary path if installed, otherwise null. */
-export function resolveAgyBin() {
-  if (process.env.AIRC_AGY_BIN) return process.env.AIRC_AGY_BIN;
-  if (process.platform === 'win32') {
-    const exe = path.join(process.env.LOCALAPPDATA || '', 'agy', 'bin', 'agy.exe');
-    if (fs.existsSync(exe)) return exe;
-  }
-  try {
-    const cmd = process.platform === 'win32' ? 'where.exe' : 'which';
-    const out = execFileSync(cmd, ['agy'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-    return out.split(/\r?\n/)[0].trim() || null;
-  } catch {
-    return null;
-  }
-}
