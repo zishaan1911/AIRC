@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { getSessionMessages as getAntigravityMessages } from '../src/adapters/antigravity.js';
+import { getSessionMessages as getAntigravityMessages, parseAgyStreamLine } from '../src/adapters/antigravity.js';
 import { createApprovalQueue, createEventBus } from '../src/events.js';
 import { verifyGoogleIdToken } from '../src/googleAuth.js';
 import { checkCsrf, createRateLimiter, resolveSafePath, verifyToken } from '../src/security.js';
@@ -271,4 +271,20 @@ test('antigravity getSessionMessages parses USER_EXPLICIT and PLANNER_RESPONSE',
     { role: 'user', text: 'hello', timestamp: 't1' },
     { role: 'assistant', text: 'hi there', timestamp: 't3' }
   ]);
+});
+
+test('parseAgyStreamLine parses init, step_update, and result events', () => {
+  assert.deepEqual(parseAgyStreamLine('{"event":"init","conversation_id":"c1"}'), { conversationId: 'c1' });
+  assert.deepEqual(
+    parseAgyStreamLine('{"event":"step_update","step_update":{"conversation_id":"c1","text_delta":"Hi"}}'),
+    { conversationId: 'c1', text: 'Hi' }
+  );
+  assert.deepEqual(
+    parseAgyStreamLine('{"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","response":"Hi!"}}'),
+    { conversationId: 'c1', response: 'Hi!', error: '' }
+  );
+  assert.deepEqual(
+    parseAgyStreamLine('{"event":"result","result":{"conversation_id":"","status":"ERROR","error":"bad model"}}'),
+    { conversationId: null, response: '', error: 'bad model' }
+  );
 });
