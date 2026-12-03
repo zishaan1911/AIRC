@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AIRC — AI &amp; IDE Remote Control</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main class="container">
+    <section id="login-view" class="card" hidden>
+      <h1>AIRC Remote Control</h1>
+      <p class="muted">Enter your AIRC access token to connect.</p>
+      <form id="login-form" class="stack">
+        <label for="token-input">Access Token</label>
+        <input id="token-input" type="password" autocomplete="current-password" required placeholder="Paste .airc-token">
+        <button type="submit" class="btn primary">Sign In</button>
+        <p id="login-error" class="error" role="alert" hidden></p>
+      </form>
+    </section>
+
+    <section id="app-view" hidden>
+      <header class="topbar">
+        <div class="brand">
+          <span id="sse-dot" class="dot" aria-label="Connection status"></span>
+          <strong>AIRC</strong>
+        </div>
+        <div class="targets" role="tablist" aria-label="AI and IDE targets">
+          <button type="button" class="pill active" data-target="claude">Claude</button>
+          <button type="button" class="pill" data-target="claude-cursor">Claude in Cursor</button>
+          <button type="button" class="pill" data-target="cursor">Cursor</button>
+          <button type="button" class="pill" data-target="antigravity">Antigravity</button>
+        </div>
+        <button id="logout-btn" type="button" class="btn ghost">Sign Out</button>
+      </header>
+
+      <section id="approvals-box" class="card warn" hidden aria-live="polite">
+        <h2>Pending Approvals</h2>
+        <div id="approvals-list" class="stack"></div>
+      </section>
+
+      <section id="ag-config-box" class="card" hidden>
+        <h2>Connect Antigravity</h2>
+        <p class="muted">Set `ANTIGRAVITY_LS_ADDRESS` &amp; `ANTIGRAVITY_CSRF_TOKEN` or paste them below.</p>
+        <form id="ag-config-form" class="row">
+          <label class="sr-only" for="ag-addr">LS Address</label>
+          <input id="ag-addr" type="text" placeholder="127.0.0.1:PORT" required>
+          <label class="sr-only" for="ag-csrf">CSRF Token</label>
+          <input id="ag-csrf" type="password" placeholder="CSRF Token" required>
+          <button type="submit" class="btn">Connect</button>
+        </form>
+      </section>
+
+      <section class="card stack">
+        <div class="grid-2">
+          <div>
+            <label for="cwd-select">Workspace</label>
+            <select id="cwd-select"></select>
+          </div>
+          <div>
+            <label for="session-select">Session</label>
+            <div class="row">
+              <select id="session-select"></select>
+              <button id="refresh-sessions" type="button" class="btn">Refresh</button>
+            </div>
+          </div>
+        </div>
+
+        <form id="prompt-form" class="stack">
+          <label for="prompt-input">Prompt <span class="muted">(Ctrl/Cmd + Enter to send)</span></label>
+          <textarea id="prompt-input" rows="3" placeholder="Ask Claude, Cursor, or Antigravity..." required></textarea>
+          <div class="row space-between">
+            <label class="check">
+              <input id="prompt-approval" type="checkbox">
+              <span>Require approval before running</span>
+            </label>
+            <div class="row">
+              <button id="stop-btn" type="button" class="btn danger" hidden>Stop</button>
+              <button type="submit" class="btn primary">Send</button>
+            </div>
+          </div>
+        </form>
+      </section>
+
+      <section class="card stack">
+        <div class="row space-between">
+          <h2>Live Output</h2>
+          <button id="clear-log" type="button" class="btn ghost">Clear</button>
+        </div>
+        <pre id="output" class="console" aria-live="polite"></pre>
+      </section>
+
+      <section class="card grid-2">
+        <form id="ide-form" class="stack">
+          <h2>Open in IDE</h2>
+          <label for="ide-path">File or Folder Path</label>
+          <input id="ide-path" type="text" placeholder="src/server.js">
+          <div class="row">
+            <label class="sr-only" for="ide-line">Line</label>
+            <input id="ide-line" type="number" min="1" placeholder="Line (optional)">
+            <button type="submit" class="btn">Open</button>
+          </div>
+          <p id="ide-status" class="muted"></p>
+        </form>
+
+        <form id="term-form" class="stack">
+          <h2>Quick Terminal</h2>
+          <label for="term-cmd">Command</label>
+          <input id="term-cmd" type="text" placeholder="git status" required>
+          <div class="row space-between">
+            <label class="check">
+              <input id="term-approval" type="checkbox" checked>
+              <span>Require approval</span>
+            </label>
+            <button type="submit" class="btn">Run</button>
+          </div>
+        </form>
+      </section>
+    </section>
+  </main>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
