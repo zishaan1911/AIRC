@@ -1,6 +1,8 @@
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { resolveAgyBin } from '../bins.js';
 
 const config = {
   address: process.env.ANTIGRAVITY_LS_ADDRESS || '',
@@ -8,8 +10,12 @@ const config = {
   projectId: process.env.ANTIGRAVITY_PROJECT_ID || ''
 };
 
+function getAppDataDir() {
+  return process.env.ANTIGRAVITY_APP_DATA_DIR || path.join(os.homedir(), '.gemini', 'antigravity');
+}
+
 export function isAntigravityConfigured() {
-  return Boolean(config.address && config.csrfToken);
+  return Boolean(resolveAgyBin() || (config.address && config.csrfToken));
 }
 
 export function setAntigravityConfig({ address, csrfToken, projectId }) {
@@ -20,7 +26,7 @@ export function setAntigravityConfig({ address, csrfToken, projectId }) {
 }
 
 async function callConversationService(method, body) {
-  if (!isAntigravityConfigured()) {
+  if (!config.address || !config.csrfToken) {
     throw new Error('Antigravity LS is not configured (set ANTIGRAVITY_LS_ADDRESS & ANTIGRAVITY_CSRF_TOKEN)');
   }
   const res = await fetch(`http://${config.address}/product.v1.ConversationService/${method}`, {
@@ -44,8 +50,7 @@ function cleanUserText(raw) {
 }
 
 function readTranscriptMessages(conversationId) {
-  const appData = process.env.ANTIGRAVITY_APP_DATA_DIR || path.join(os.homedir(), '.gemini', 'antigravity');
-  const transcriptPath = path.join(appData, 'brain', conversationId, '.system_generated', 'logs', 'transcript.jsonl');
+  const transcriptPath = path.join(getAppDataDir(), 'brain', conversationId, '.system_generated', 'logs', 'transcript.jsonl');
   if (!fs.existsSync(transcriptPath)) return null;
 
   const messages = [];
@@ -64,15 +69,46 @@ function readTranscriptMessages(conversationId) {
   return messages.slice(-100);
 }
 
+function listLocalBrainSessions() {
+  const brainDir = path.join(getAppDataDir(), 'brain');
+  if (!fs.existsSync(brainDir)) return [];
+  const items = [];
+  for (const entry of fs.readdirSync(brainDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const tp = path.join(brainDir, entry.name, '.system_generated', 'logs', 'transcript.jsonl');
+    if (!fs.existsSync(tp)) continue;
+    try {
+      const stat = fs.statSync(tp);
+      const msgs = readTranscriptMessages(entry.name) || [];
+      const firstUser = msgs.find((m) => m.role === 'user')?.text;
+      items.push({
+        id: entry.name,
+        title: (firstUser || entry.name).slice(0, 80),
+        runState: 'RUN_STATE_IDLE',
+        updatedAt: stat.mtime.toISOString(),
+        mtimeMs: stat.mtimeMs
+      });
+    } catch {}
+  }
+  return items.sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, 20).map(({ mtimeMs, ...rest }) => rest);
+}
+
 export async function listSessions() {
-  if (!isAntigravityConfigured()) return [];
-  const data = await callConversationService('ListConversations', { pageSize: 20, includeArchived: false });
-  return (data.conversations || []).map((c) => ({
-    id: c.id,
-    title: c.annotations?.title || c.state?.summary || c.id,
-    runState: c.state?.runState || 'RUN_STATE_IDLE',
-    updatedAt: c.state?.updateTime || c.metadata?.createTime || ''
-  }));
+  const local = listLocalBrainSessions();
+  if (!config.address || !config.csrfToken) return local;
+  try {
+    const data = await callConversationService('ListConversations', { pageSize: 20, includeArchived: false });
+    const remote = (data.conversations || []).map((c) => ({
+      id: c.id,
+      title: c.annotations?.title || c.state?.summary || c.id,
+      runState: c.state?.runState || 'RUN_STATE_IDLE',
+      updatedAt: c.state?.updateTime || c.metadata?.createTime || ''
+    }));
+    const seen = new Set(remote.map((r) => r.id));
+    return [...remote, ...local.filter((l) => !seen.has(l.id))].slice(0, 20);
+  } catch {
+    return local;
+  }
 }
 
 /** Read user and assistant messages from Antigravity's local transcript.jsonl or GetConversation. */
@@ -83,10 +119,103 @@ export async function getSessionMessages(conversationId) {
   const fromFile = readTranscriptMessages(conversationId);
   if (fromFile) return fromFile;
 
-  if (!isAntigravityConfigured()) return [];
+  if (!config.address || !config.csrfToken) return [];
   const got = await callConversationService('GetConversation', { conversationId });
   const summary = got.state?.summary;
   return summary ? [{ role: 'assistant', text: summary, timestamp: got.state?.updateTime || '' }] : [];
+}
+
+/** Parse a single NDJSON line emitted by `agy -p ... --output-format stream-json`. */
+export function parseAgyStreamLine(line) {
+  if (typeof line !== 'string' || !line.trim()) return null;
+  let obj;
+  try {
+    obj = JSON.parse(line);
+  } catch {
+    return { text: line + '\n' };
+  }
+  if (obj.event === 'init') {
+    return { conversationId: obj.conversation_id || null };
+  }
+  if (obj.event === 'step_update' && obj.step_update) {
+    const s = obj.step_update;
+    return {
+      conversationId: s.conversation_id || null,
+      text: typeof s.text_delta === 'string' ? s.text_delta : ''
+    };
+  }
+  if (obj.event === 'result' && obj.result) {
+    const r = obj.result;
+    return {
+      conversationId: r.conversation_id || null,
+      response: typeof r.response === 'string' ? r.response : '',
+      error: r.status && r.status !== 'SUCCESS' ? (r.error || r.status) : ''
+    };
+  }
+  return null;
+}
+
+function runViaAgy({ agyBin, taskId, prompt, cwd, sessionId, model, bus, tasks }) {
+  const args = ['-p', prompt, '--output-format', 'stream-json'];
+  if (sessionId) {
+    if (!/^[a-zA-Z0-9_-]+$/.test(sessionId)) throw new Error('Invalid session ID');
+    args.push('--conversation', sessionId);
+  }
+  if (model) args.push('--model', model);
+
+  const child = spawn(agyBin, args, { cwd, shell: false, stdio: ['ignore', 'pipe', 'pipe'] });
+  const task = { id: taskId, target: 'antigravity', cwd, sessionId: sessionId || null, stop: () => child.kill() };
+  tasks.set(taskId, task);
+
+  let buf = '';
+  let stderr = '';
+  let streamedAny = false;
+  let resultError = '';
+
+  const handleLine = (line) => {
+    const parsed = parseAgyStreamLine(line);
+    if (!parsed) return;
+    if (parsed.conversationId) task.sessionId = parsed.conversationId;
+    if (parsed.text) {
+      streamedAny = true;
+      bus.emit('chunk', { taskId, target: 'antigravity', sessionId: task.sessionId, text: parsed.text });
+    }
+    if (parsed.response && !streamedAny) {
+      streamedAny = true;
+      bus.emit('chunk', { taskId, target: 'antigravity', sessionId: task.sessionId, text: parsed.response });
+    }
+    if (parsed.error) resultError = parsed.error;
+  };
+
+  child.stdout.on('data', (chunk) => {
+    buf += chunk.toString('utf8');
+    const lines = buf.split(/\r?\n/);
+    buf = lines.pop() || '';
+    for (const line of lines) handleLine(line);
+  });
+
+  child.stderr.on('data', (chunk) => {
+    const text = chunk.toString('utf8');
+    stderr += text;
+    bus.emit('chunk', { taskId, target: 'antigravity', sessionId: task.sessionId, text, stream: 'stderr' });
+  });
+
+  child.on('error', (err) => {
+    tasks.delete(taskId);
+    bus.emit('task_done', { taskId, target: 'antigravity', sessionId: task.sessionId, code: -1, error: err.message });
+  });
+
+  child.on('close', (code) => {
+    if (buf.trim()) handleLine(buf);
+    tasks.delete(taskId);
+    bus.emit('task_done', {
+      taskId,
+      target: 'antigravity',
+      sessionId: task.sessionId,
+      code,
+      error: resultError || (code !== 0 ? stderr.trim() : undefined)
+    });
+  });
 }
 
 async function resolveProjectContext(sessionId) {
@@ -109,8 +238,14 @@ async function resolveProjectContext(sessionId) {
   return { projectId: '', environmentId: '' };
 }
 
-/** Create an Antigravity conversation with workspace context and stream transcript replies. */
-export async function runPrompt({ taskId, prompt, sessionId, title, model, bus, tasks }) {
+/** Run an Antigravity prompt, continuing in-place via `agy --conversation` when available. */
+export async function runPrompt({ taskId, prompt, cwd, sessionId, title, model, bus, tasks }) {
+  const agyBin = resolveAgyBin();
+  if (agyBin) {
+    runViaAgy({ agyBin, taskId, prompt, cwd, sessionId, model, bus, tasks });
+    return;
+  }
+
   let stopped = false;
   tasks.set(taskId, {
     id: taskId,
@@ -127,8 +262,13 @@ export async function runPrompt({ taskId, prompt, sessionId, title, model, bus, 
   try {
     const { projectId, environmentId } = await resolveProjectContext(sessionId);
     let fullPrompt = prompt;
-    // shortcut: Antigravity ConversationService exposes CreateConversation without SendMessage; inherits projectId + recent transcript context
+    // shortcut: fallback when agy CLI is not installed; ConversationService has no SendMessage RPC
     if (sessionId) {
+      bus.emit('chunk', {
+        taskId,
+        target: 'antigravity',
+        text: '[Note: install `agy` CLI for in-place conversation continuation; using context fallback]\n\n'
+      });
       const history = (readTranscriptMessages(sessionId) || []).slice(-4);
       if (history.length) {
         const ctx = history.map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.text}`).join('\n\n');

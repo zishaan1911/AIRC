@@ -246,7 +246,7 @@ export function createServer(options = {}) {
           } else if (target === 'cursor') {
             cursor.runPrompt({ taskId, prompt, cwd: safeCwd, bus, tasks });
           } else if (target === 'antigravity') {
-            await antigravity.runPrompt({ taskId, prompt, sessionId, title, model, bus, tasks });
+            await antigravity.runPrompt({ taskId, prompt, cwd: safeCwd, sessionId, title, model, bus, tasks });
           } else {
             bus.emit('task_done', { taskId, target, code: -1, error: 'Unknown target' });
           }
