@@ -1,5 +1,11 @@
 const $ = (id) => document.getElementById(id);
 
+const TARGET_LABELS = {
+  claude: 'Claude Code',
+  'claude-cursor': 'Claude in Cursor',
+  cursor: 'Cursor IDE',
+  antigravity: 'Antigravity'
+};
 const isLocalHost = ['localhost', '127.0.0.1'].includes(location.hostname);
 
 function readInitialBridge() {
@@ -11,16 +17,17 @@ function readInitialBridge() {
     history.replaceState(null, '', location.pathname + location.search);
     return clean;
   }
-  const saved = (localStorage.getItem('airc_bridge_url') || '').replace(/\/+$/, '');
-  return saved || (isLocalHost ? '' : '');
+  return (localStorage.getItem('airc_bridge_url') || '').replace(/\/+$/, '');
 }
 
 const state = {
   bridgeUrl: readInitialBridge(),
   sessionToken: localStorage.getItem('airc_session_token') || '',
   target: 'claude',
+  sessionId: '',
   roots: [],
   activeTaskId: null,
+  streamingMsg: null,
   antigravityConfigured: false,
   sseAbort: null
 };
@@ -49,10 +56,136 @@ async function api(path, opts = {}) {
   return data;
 }
 
-function appendLog(text) {
-  const out = $('output');
-  out.textContent += text;
-  out.scrollTop = out.scrollHeight;
+function appendInline(parent, text) {
+  const parts = text.split(/(`[^`]+`|\*\*[^*]+\*\*)/g);
+  for (const part of parts) {
+    if (!part) continue;
+    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+      const code = document.createElement('code');
+      code.textContent = part.slice(1, -1);
+      parent.append(code);
+    } else if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      const strong = document.createElement('strong');
+      strong.textContent = part.slice(2, -2);
+      parent.append(strong);
+    } else {
+      parent.append(document.createTextNode(part));
+    }
+  }
+}
+
+function renderTextSegment(container, text) {
+  let ul = null;
+  const flushList = () => { ul = null; };
+  for (const line of text.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      flushList();
+      continue;
+    }
+    const heading = trimmed.match(/^(#{1,3})\s+(.+)$/);
+    if (heading) {
+      flushList();
+      const h = document.createElement(heading[1].length === 1 ? 'h3' : 'h4');
+      appendInline(h, heading[2]);
+      container.append(h);
+      continue;
+    }
+    const bullet = trimmed.match(/^[-*]\s+(.+)$/);
+    if (bullet) {
+      if (!ul) {
+        ul = document.createElement('ul');
+        container.append(ul);
+      }
+      const li = document.createElement('li');
+      appendInline(li, bullet[1]);
+      ul.append(li);
+      continue;
+    }
+    flushList();
+    const p = document.createElement('p');
+    appendInline(p, line);
+    container.append(p);
+  }
+}
+
+/** Safe DOM-only Markdown renderer (no innerHTML). */
+function renderMarkdown(container, text) {
+  container.replaceChildren();
+  const segments = String(text || '').split(/(```[a-zA-Z0-9_-]*\n[\s\S]*?```)/g);
+  for (const seg of segments) {
+    if (!seg) continue;
+    if (seg.startsWith('```') && seg.endsWith('```')) {
+      const nl = seg.indexOf('\n');
+      const lang = nl > 3 ? seg.slice(3, nl).trim() : 'code';
+      const codeText = nl > 0 ? seg.slice(nl + 1, -3) : seg.slice(3, -3);
+      const wrap = document.createElement('div');
+      wrap.className = 'code-block';
+      const head = document.createElement('div');
+      head.className = 'code-head';
+      const langEl = document.createElement('span');
+      langEl.textContent = lang || 'code';
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'btn ghost';
+      copyBtn.textContent = 'Copy';
+      copyBtn.onclick = async () => {
+        await navigator.clipboard?.writeText(codeText);
+        copyBtn.textContent = 'Copied';
+        setTimeout(() => { copyBtn.textContent = 'Copy'; }, 1200);
+      };
+      head.append(langEl, copyBtn);
+      const pre = document.createElement('pre');
+      const code = document.createElement('code');
+      code.textContent = codeText;
+      pre.append(code);
+      wrap.append(head, pre);
+      container.append(wrap);
+    } else {
+      renderTextSegment(container, seg);
+    }
+  }
+}
+
+function scrollFeed() {
+  const feed = $('chat-feed');
+  feed.scrollTop = feed.scrollHeight;
+}
+
+function clearChat(title = 'New conversation') {
+  state.sessionId = '';
+  state.streamingMsg = null;
+  $('chat-title').textContent = title;
+  const feed = $('chat-feed');
+  for (const el of Array.from(feed.querySelectorAll('.msg'))) el.remove();
+  $('empty-state').hidden = false;
+  document.querySelectorAll('.session-item').forEach((b) => b.classList.remove('active'));
+}
+
+function appendMessage(role, text, { streaming = false, label = '' } = {}) {
+  $('empty-state').hidden = true;
+  const wrap = document.createElement('article');
+  wrap.className = `msg ${role}${streaming ? ' streaming' : ''}`;
+  if (role === 'assistant') {
+    const meta = document.createElement('div');
+    meta.className = 'msg-meta';
+    meta.textContent = label || TARGET_LABELS[state.target] || state.target;
+    wrap.append(meta);
+  }
+  const body = document.createElement('div');
+  body.className = 'msg-body';
+  if (role === 'user') body.textContent = text;
+  else renderMarkdown(body, text);
+  wrap.append(body);
+  $('chat-feed').append(wrap);
+  scrollFeed();
+  return { wrap, body, raw: text };
+}
+
+function setRunning(running, taskId = null) {
+  state.activeTaskId = running ? taskId : null;
+  $('stop-btn').hidden = !running;
+  $('run-badge').hidden = !running;
 }
 
 function renderApprovals(items) {
@@ -90,38 +223,91 @@ async function refreshApprovals() {
   renderApprovals(s.pendingApprovals || []);
 }
 
-async function loadSessions() {
-  const cwd = $('cwd-select').value;
-  const sel = $('session-select');
-  sel.replaceChildren();
-  const optNew = document.createElement('option');
-  optNew.value = '';
-  optNew.textContent = 'New session';
-  sel.append(optNew);
+async function openSession(s) {
+  state.sessionId = s.id;
+  state.streamingMsg = null;
+  $('chat-title').textContent = s.title || s.id;
+  document.querySelectorAll('.session-item').forEach((b) => b.classList.toggle('active', b.dataset.id === s.id));
+  toggleSidebar(false);
+
+  const feed = $('chat-feed');
+  for (const el of Array.from(feed.querySelectorAll('.msg'))) el.remove();
+  $('empty-state').hidden = true;
+
   try {
-    const { sessions } = await api(`/api/sessions?target=${encodeURIComponent(state.target)}&cwd=${encodeURIComponent(cwd)}`);
-    for (const s of sessions) {
-      const opt = document.createElement('option');
-      opt.value = s.id;
-      opt.textContent = s.title || s.id;
-      sel.append(opt);
+    const cwd = $('cwd-select').value;
+    const { messages } = await api(
+      `/api/sessions/${encodeURIComponent(s.id)}/messages?target=${encodeURIComponent(state.target)}&cwd=${encodeURIComponent(cwd)}`
+    );
+    if (!messages.length) {
+      appendMessage('assistant', `Resumed session \`${s.id}\`. Send a prompt to continue.`);
+    } else {
+      for (const m of messages) appendMessage(m.role === 'user' ? 'user' : 'assistant', m.text);
     }
   } catch (err) {
-    appendLog(`[sessions] ${err.message}\n`);
+    appendMessage('assistant', `Could not load history: ${err.message}`);
+  }
+}
+
+async function loadSessions() {
+  const cwd = $('cwd-select').value;
+  const list = $('session-list');
+  list.replaceChildren();
+  try {
+    const { sessions } = await api(`/api/sessions?target=${encodeURIComponent(state.target)}&cwd=${encodeURIComponent(cwd)}`);
+    if (!sessions.length) {
+      const empty = document.createElement('p');
+      empty.className = 'muted';
+      empty.textContent = 'No conversations yet.';
+      list.append(empty);
+      return;
+    }
+    for (const s of sessions) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `session-item${s.id === state.sessionId ? ' active' : ''}`;
+      btn.dataset.id = s.id;
+      btn.textContent = s.title || s.id;
+      btn.title = s.title || s.id;
+      btn.onclick = () => void openSession(s);
+      list.append(btn);
+    }
+  } catch (err) {
+    const p = document.createElement('p');
+    p.className = 'muted';
+    p.textContent = err.message;
+    list.append(p);
   }
 }
 
 function handleSseEvent(event, dataStr) {
   if (!dataStr) return;
   const d = JSON.parse(dataStr);
-  if (event === 'chunk') appendLog(d.text || '');
-  else if (event === 'task_done') {
-    if (d.taskId === state.activeTaskId) {
-      state.activeTaskId = null;
-      $('stop-btn').hidden = true;
+  if (event === 'chunk') {
+    if (d.sessionId && !state.sessionId) state.sessionId = d.sessionId;
+    if (!state.streamingMsg) {
+      state.streamingMsg = appendMessage('assistant', d.text || '', {
+        streaming: true,
+        label: TARGET_LABELS[d.target] || d.target
+      });
+    } else {
+      state.streamingMsg.raw += d.text || '';
+      renderMarkdown(state.streamingMsg.body, state.streamingMsg.raw);
+      scrollFeed();
     }
-    if (d.error) appendLog(`\n[error: ${d.error}]\n`);
-    else appendLog(`\n[done: code ${d.code ?? 0}]\n`);
+  } else if (event === 'task_done') {
+    if (state.streamingMsg) {
+      if (d.error) {
+        state.streamingMsg.raw += `\n\n**Error:** ${d.error}`;
+        renderMarkdown(state.streamingMsg.body, state.streamingMsg.raw);
+      }
+      state.streamingMsg.wrap.classList.remove('streaming');
+      state.streamingMsg = null;
+    } else if (d.error) {
+      appendMessage('assistant', `**Error:** ${d.error}`);
+    }
+    setRunning(false);
+    void loadSessions();
   } else if (event === 'approval' || event === 'approval_resolved') {
     void refreshApprovals();
   }
@@ -211,7 +397,7 @@ async function initGoogleSignIn() {
       setTimeout(() => clearInterval(iv), 10_000);
     }
   } catch (err) {
-    $('bridge-status').textContent = `Cannot reach bridge (${err.message}). Make sure Tailscale is ON on this device and AIRC Bridge is running on your PC.`;
+    $('bridge-status').textContent = `Cannot reach bridge (${err.message}). Make sure AIRC Bridge is running on your PC.`;
   }
 }
 
@@ -253,6 +439,37 @@ async function bootApp() {
   }
 }
 
+function toggleSidebar(open) {
+  $('sidebar').classList.toggle('open', open);
+  $('sidebar-backdrop').hidden = !open;
+}
+
+function autoResizePrompt() {
+  const ta = $('prompt-input');
+  ta.style.height = 'auto';
+  ta.style.height = `${Math.min(ta.scrollHeight, 180)}px`;
+}
+
+async function submitPrompt(promptText) {
+  const prompt = promptText.trim();
+  if (!prompt) return;
+  appendMessage('user', prompt);
+  state.streamingMsg = appendMessage('assistant', '', { streaming: true });
+  $('prompt-input').value = '';
+  autoResizePrompt();
+  const { taskId } = await api('/api/prompt', {
+    method: 'POST',
+    body: {
+      target: state.target,
+      prompt,
+      cwd: $('cwd-select').value,
+      sessionId: state.sessionId || undefined,
+      requireApproval: $('prompt-approval').checked
+    }
+  });
+  setRunning(true, taskId);
+}
+
 $('connect-bridge').addEventListener('click', async () => {
   state.bridgeUrl = $('bridge-url').value.trim().replace(/\/+$/, '');
   localStorage.setItem('airc_bridge_url', state.bridgeUrl);
@@ -284,22 +501,41 @@ $('logout-btn').addEventListener('click', async () => {
   await bootApp();
 });
 
-document.querySelectorAll('.pill[data-target]').forEach((btn) => {
+document.querySelectorAll('.nav-item[data-target]').forEach((btn) => {
   btn.addEventListener('click', () => {
-    document.querySelectorAll('.pill[data-target]').forEach((b) => b.classList.remove('active'));
+    document.querySelectorAll('.nav-item[data-target]').forEach((b) => b.classList.remove('active'));
     btn.classList.add('active');
     state.target = btn.dataset.target;
+    $('active-target-pill').textContent = TARGET_LABELS[state.target] || state.target;
     $('ag-config-box').hidden = !(state.target === 'antigravity' && !state.antigravityConfigured);
+    clearChat();
+    toggleSidebar(false);
     void loadSessions();
   });
 });
 
+document.querySelectorAll('.starter-chip[data-prompt]').forEach((btn) => {
+  btn.addEventListener('click', () => void submitPrompt(btn.dataset.prompt));
+});
+
+$('new-chat-btn').addEventListener('click', () => {
+  clearChat();
+  toggleSidebar(false);
+  $('prompt-input').focus();
+});
+
 $('cwd-select').addEventListener('change', () => void loadSessions());
 $('refresh-sessions').addEventListener('click', () => void loadSessions());
-$('clear-log').addEventListener('click', () => { $('output').textContent = ''; });
+$('menu-btn').addEventListener('click', () => toggleSidebar(true));
+$('close-sidebar').addEventListener('click', () => toggleSidebar(false));
+$('sidebar-backdrop').addEventListener('click', () => toggleSidebar(false));
+$('open-tools-btn').addEventListener('click', () => { $('tools-drawer').hidden = !$('tools-drawer').hidden; });
+$('header-tools-btn').addEventListener('click', () => { $('tools-drawer').hidden = !$('tools-drawer').hidden; });
+$('close-tools-btn').addEventListener('click', () => { $('tools-drawer').hidden = true; });
 
+$('prompt-input').addEventListener('input', autoResizePrompt);
 $('prompt-input').addEventListener('keydown', (e) => {
-  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+  if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault();
     $('prompt-form').requestSubmit();
   }
@@ -307,22 +543,7 @@ $('prompt-input').addEventListener('keydown', (e) => {
 
 $('prompt-form').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const prompt = $('prompt-input').value.trim();
-  if (!prompt) return;
-  appendLog(`\n> [${state.target}] ${prompt}\n`);
-  $('prompt-input').value = '';
-  const { taskId } = await api('/api/prompt', {
-    method: 'POST',
-    body: {
-      target: state.target,
-      prompt,
-      cwd: $('cwd-select').value,
-      sessionId: $('session-select').value || undefined,
-      requireApproval: $('prompt-approval').checked
-    }
-  });
-  state.activeTaskId = taskId;
-  $('stop-btn').hidden = false;
+  await submitPrompt($('prompt-input').value);
 });
 
 $('stop-btn').addEventListener('click', async () => {
@@ -350,13 +571,14 @@ $('term-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const command = $('term-cmd').value.trim();
   if (!command) return;
-  appendLog(`\n$ ${command}\n`);
+  $('tools-drawer').hidden = true;
+  appendMessage('user', `$ ${command}`);
+  state.streamingMsg = appendMessage('assistant', '', { streaming: true, label: 'Terminal' });
   const { taskId } = await api('/api/terminal', {
     method: 'POST',
     body: { command, cwd: $('cwd-select').value, requireApproval: $('term-approval').checked }
   });
-  state.activeTaskId = taskId;
-  $('stop-btn').hidden = false;
+  setRunning(true, taskId);
 });
 
 $('ag-config-form').addEventListener('submit', async (e) => {
