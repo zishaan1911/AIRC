@@ -188,10 +188,14 @@ test('CORS, auth-config, and Google login Bearer session flow', async (t) => {
 
   const preflight = await fetch(`${base}/api/state`, {
     method: 'OPTIONS',
-    headers: { Origin: 'https://zishaan1911.github.io' }
+    headers: {
+      Origin: 'https://zishaan1911.github.io',
+      'Access-Control-Request-Private-Network': 'true'
+    }
   });
   assert.equal(preflight.status, 204);
   assert.equal(preflight.headers.get('access-control-allow-origin'), 'https://zishaan1911.github.io');
+  assert.equal(preflight.headers.get('access-control-allow-private-network'), 'true');
 
   const badOrigin = await fetch(`${base}/api/health`, { headers: { Origin: 'https://evil.example' } });
   assert.equal(badOrigin.headers.get('access-control-allow-origin'), null);
