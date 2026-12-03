@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { getSessionMessages as getAntigravityMessages } from '../src/adapters/antigravity.js';
 import { createApprovalQueue, createEventBus } from '../src/events.js';
 import { verifyGoogleIdToken } from '../src/googleAuth.js';
 import { checkCsrf, createRateLimiter, resolveSafePath, verifyToken } from '../src/security.js';
@@ -240,4 +243,32 @@ test('CORS, auth-config, and Google login Bearer session flow', async (t) => {
     headers: { Authorization: `Bearer ${sessionToken}` }
   });
   assert.equal(badSess.status, 400);
+});
+
+test('antigravity getSessionMessages parses USER_EXPLICIT and PLANNER_RESPONSE', async (t) => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'airc-agy-'));
+  const prev = process.env.ANTIGRAVITY_APP_DATA_DIR;
+  process.env.ANTIGRAVITY_APP_DATA_DIR = tmpRoot;
+  t.after(() => {
+    if (prev === undefined) delete process.env.ANTIGRAVITY_APP_DATA_DIR;
+    else process.env.ANTIGRAVITY_APP_DATA_DIR = prev;
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  });
+
+  const logDir = path.join(tmpRoot, 'brain', 'test-conv', '.system_generated', 'logs');
+  fs.mkdirSync(logDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(logDir, 'transcript.jsonl'),
+    [
+      JSON.stringify({ source: 'USER_EXPLICIT', type: 'USER_INPUT', content: '<USER_REQUEST>\nhello\n</USER_REQUEST>', created_at: 't1' }),
+      JSON.stringify({ source: 'MODEL', type: 'GENERIC', content: 'tool noise', created_at: 't2' }),
+      JSON.stringify({ source: 'MODEL', type: 'PLANNER_RESPONSE', content: 'hi there', created_at: 't3' })
+    ].join('\n')
+  );
+
+  const msgs = await getAntigravityMessages('test-conv');
+  assert.deepEqual(msgs, [
+    { role: 'user', text: 'hello', timestamp: 't1' },
+    { role: 'assistant', text: 'hi there', timestamp: 't3' }
+  ]);
 });
