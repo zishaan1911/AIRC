@@ -227,4 +227,13 @@ test('CORS, auth-config, and Google login Bearer session flow', async (t) => {
     headers: { Authorization: `Bearer ${sessionToken}` }
   });
   assert.equal(stateRes.status, 200);
+
+  const logoRes = await fetch(`${base}/logo.svg`);
+  assert.equal(logoRes.status, 200);
+  assert.match(logoRes.headers.get('content-type'), /image\/svg\+xml/);
+
+  const badSess = await fetch(`${base}/api/sessions/bad..id/messages?target=claude`, {
+    headers: { Authorization: `Bearer ${sessionToken}` }
+  });
+  assert.equal(badSess.status, 400);
 });
