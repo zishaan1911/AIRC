@@ -3,8 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="theme-color" content="#000000">
   <title>Antigravity RC</title>
-  <link rel="icon" type="image/svg+xml" href="./logo.svg">
+  <link rel="icon" type="image/png" href="./logo.png">
+  <link rel="apple-touch-icon" href="./logo.png">
   <link rel="stylesheet" href="./style.css">
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
@@ -12,7 +16,9 @@
   <main id="login-view" class="login-shell" hidden>
     <section class="login-card">
       <div class="brand-hero">
-        <img src="./logo.svg" alt="Antigravity RC logo" class="logo-lg">
+        <div class="logo-badge">
+          <img src="./logo.png" alt="Antigravity RC logo" class="logo-lg">
+        </div>
         <div>
           <h1>Antigravity RC</h1>
           <p class="muted">Remote Control for Antigravity, Cursor &amp; Claude</p>
@@ -51,14 +57,14 @@
     <aside id="sidebar" class="sidebar" aria-label="Workspace and conversations">
       <div class="sidebar-top">
         <div class="brand">
-          <img src="./logo.svg" alt="" class="logo-sm">
+          <img src="./logo.png" alt="" class="logo-sm">
           <strong>Antigravity RC</strong>
           <span id="sse-dot" class="dot" title="Bridge connection"></span>
         </div>
         <button id="close-sidebar" type="button" class="icon-btn mobile-only" aria-label="Close sidebar">✕</button>
       </div>
 
-      <button id="new-chat-btn" type="button" class="btn primary full">+ New chat</button>
+      <button id="new-chat-btn" type="button" class="btn primary full">+ New Chat</button>
 
       <div class="nav-group">
         <span class="nav-label">Agent / IDE</span>
@@ -91,16 +97,26 @@
 
     <section class="chat-main">
       <header class="chat-header">
-        <div class="row">
+        <div class="header-left">
           <button id="menu-btn" type="button" class="icon-btn mobile-only" aria-label="Open sidebar">☰</button>
-          <span id="active-target-pill" class="target-chip">Claude Code</span>
-          <h2 id="chat-title" class="chat-title">New conversation</h2>
         </div>
-        <div class="row">
-          <span id="run-badge" class="run-badge" hidden>Streaming…</span>
+        <div class="header-center">
+          <h2 id="chat-title" class="chat-title">New conversation</h2>
+          <span id="active-target-pill" class="header-sub">Claude Code</span>
+        </div>
+        <div class="header-right">
+          <span id="run-badge" class="run-badge" hidden>Live</span>
+          <button id="header-new-chat" type="button" class="icon-btn mobile-only" aria-label="New chat">+</button>
           <button id="header-tools-btn" type="button" class="btn ghost">Tools</button>
         </div>
       </header>
+
+      <div class="mobile-targets" role="tablist" aria-label="Quick target switcher">
+        <button type="button" class="target-pill active" data-target="claude">Claude</button>
+        <button type="button" class="target-pill" data-target="claude-cursor">Claude in Cursor</button>
+        <button type="button" class="target-pill" data-target="cursor">Cursor</button>
+        <button type="button" class="target-pill" data-target="antigravity">Antigravity</button>
+      </div>
 
       <section id="approvals-box" class="banner warn" hidden aria-live="polite">
         <div class="banner-inner">
@@ -124,13 +140,15 @@
 
       <div id="chat-feed" class="chat-feed" aria-live="polite">
         <div id="empty-state" class="empty-state">
-          <img src="./logo.svg" alt="" class="logo-lg">
-          <h2>What would you like to build?</h2>
-          <p class="muted">Send prompts, stream responses, approve tools, and run commands remotely.</p>
+          <div class="logo-badge">
+            <img src="./logo.png" alt="" class="logo-lg">
+          </div>
+          <h2>Antigravity RC</h2>
+          <p class="muted">Send prompts, stream replies, approve tools, and run commands from anywhere.</p>
           <div class="starter-grid">
-            <button type="button" class="starter-chip" data-prompt="Summarize the git status and recent changes in this workspace.">Summarize git status &amp; changes</button>
-            <button type="button" class="starter-chip" data-prompt="Run the test suite and report any failures.">Run tests &amp; check failures</button>
-            <button type="button" class="starter-chip" data-prompt="Inspect the project structure and suggest the next improvement.">Inspect project structure</button>
+            <button type="button" class="starter-chip" data-prompt="Summarize the git status and recent changes in this workspace.">Summarize git status</button>
+            <button type="button" class="starter-chip" data-prompt="Run the test suite and report any failures.">Run tests</button>
+            <button type="button" class="starter-chip" data-prompt="Inspect the project structure and suggest the next improvement.">Inspect project</button>
           </div>
         </div>
       </div>
@@ -138,17 +156,15 @@
       <footer class="composer-wrap">
         <form id="prompt-form" class="composer">
           <label class="sr-only" for="prompt-input">Message</label>
-          <textarea id="prompt-input" rows="1" placeholder="Ask anything… (Enter to send, Shift+Enter for newline)" required></textarea>
+          <textarea id="prompt-input" rows="1" placeholder="Message…" required></textarea>
           <div class="composer-bar">
+            <label class="check">
+              <input id="prompt-approval" type="checkbox">
+              <span>Require approval</span>
+            </label>
             <div class="row">
-              <label class="check">
-                <input id="prompt-approval" type="checkbox">
-                <span>Require approval</span>
-              </label>
-            </div>
-            <div class="row">
-              <button id="stop-btn" type="button" class="btn danger" hidden>Stop</button>
-              <button id="send-btn" type="submit" class="btn primary">Send ↑</button>
+              <button id="stop-btn" type="button" class="circle-btn danger" hidden aria-label="Stop">■</button>
+              <button id="send-btn" type="submit" class="circle-btn primary" aria-label="Send">↑</button>
             </div>
           </div>
         </form>
@@ -156,6 +172,7 @@
     </section>
 
     <aside id="tools-drawer" class="tools-drawer" hidden aria-label="IDE and Terminal tools">
+      <div class="sheet-grabber mobile-only" aria-hidden="true"></div>
       <div class="row space-between">
         <h3>IDE &amp; Quick Terminal</h3>
         <button id="close-tools-btn" type="button" class="icon-btn" aria-label="Close tools">✕</button>
